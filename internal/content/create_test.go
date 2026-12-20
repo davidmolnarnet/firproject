@@ -1,0 +1,207 @@
+package content
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestInitAndCreateHierarchy(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "my-project")
+	if err := InitProject(root, "my-project", "My project"); err != nil {
+		t.Fatal(err)
+	}
+	parent := "my-project"
+	for _, step := range []struct {
+		kind  string
+		title string
+	}{
+		{"epic", "Epic"},
+		{"feature", "Feature"},
+		{"list", "Tasks"},
+		{"task", "Task"},
+		{"task", "Nested task"},
+		{"task", "Deep nested task"},
+	} {
+		id, err := CreateItem(root, parent, NewItem{Type: step.kind, Title: step.title, Description: "Description"})
+		if err != nil {
+			t.Fatalf("create %s: %v", step.kind, err)
+		}
+		parent = id
+	}
+	project, err := LoadProject(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := findByID(&project, parent)
+	if item == nil || item.Title != "Deep nested task" || item.Status != "open" || item.Description != "\nDescription\n" {
+		t.Fatalf("unexpected nested task: %+v", item)
+	}
+	if _, err := CreateItem(root, "my-project", NewItem{Type: "milestone", Title: "Release", Due: "2028-03-01"}); err != nil {
+		t.Fatalf("create milestone: %v", err)
+	}
+	if _, err := CreateItem(root, "my-project", NewItem{Type: "event", Title: "Meeting", Start: "2028-03-01T10:00:00Z", End: "2028-03-01T11:00:00Z"}); err != nil {
+		t.Fatalf("create event: %v", err)
+	}
+	if err := ValidateProject(root); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInitDoesNotOverwriteExistingDirectory(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "project.md")
+	if err := os.WriteFile(path, []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InitProject(root, "project", "Project"); err == nil {
+		t.Fatal("existing directory accepted")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "existing" {
+		t.Fatalf("existing file changed: %q, %v", data, err)
+	}
+	if err := InitProject(filepath.Join(root, "bad"), "../bad", "Bad"); !errors.Is(err, ErrInvalidItem) {
+		t.Fatalf("invalid project id: %v", err)
+	}
+}
+
+func TestCreateRejectsInvalidItems(t *testing.T) {
+	root := t.TempDir()
+	writeObject(t, root, "project.md", "project", "project")
+	tests := []struct {
+		name   string
+		parent string
+		input  NewItem
+		want   error
+	}{
+		{"missing parent", "missing", NewItem{Type: "epic", Title: "Epic"}, ErrItemNotFound},
+		{"task directly under project", "project", NewItem{Type: "task", Title: "Task"}, ErrInvalidItem},
+		{"feature directly under project", "project", NewItem{Type: "feature", Title: "Feature"}, ErrInvalidItem},
+		{"empty title", "project", NewItem{Type: "epic", Title: "  "}, ErrInvalidItem},
+		{"title too long", "project", NewItem{Type: "epic", Title: strings.Repeat("x", MaxTitleRunes+1)}, ErrInvalidItem},
+		{"description too long", "project", NewItem{Type: "epic", Title: "Epic", Description: strings.Repeat("x", MaxDescriptionBytes+1)}, ErrInvalidItem},
+		{"milestone without date", "project", NewItem{Type: "milestone", Title: "Release"}, ErrInvalidItem},
+		{"event with reversed times", "project", NewItem{Type: "event", Title: "Meeting", Start: "2028-03-01T12:00:00Z", End: "2028-03-01T11:00:00Z"}, ErrInvalidItem},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := CreateItem(root, tc.parent, tc.input)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			if err := ValidateProject(root); err != nil {
+				t.Fatalf("invalid project after failure: %v", err)
+			}
+		})
+	}
+}
+
+func TestPlanningFieldsOnEveryWorkItem(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "project")
+	if err := InitProject(root, "project", "Project"); err != nil {
+		t.Fatal(err)
+	}
+	fields := PlanningFields{Status: "in-progress", Priority: "high", Severity: "major", PlannedStart: "2028-02-29", PlannedFinish: "2028-03-02"}
+	project, version, err := ReadPlanning(root, "project")
+	if err != nil || project.Type != "project" {
+		t.Fatalf("read project: %v", err)
+	}
+	if err := UpdatePlanning(root, "project", version, fields); err != nil {
+		t.Fatalf("update project: %v", err)
+	}
+	parents := map[string]string{"project": "project"}
+	for _, step := range []struct {
+		parent, kind    string
+		start, end, due string
+	}{
+		{"project", "epic", "", "", ""},
+		{"epic", "feature", "", "", ""},
+		{"feature", "list", "", "", ""},
+		{"list", "task", "", "", "2028-03-10"},
+		{"project", "milestone", "", "", "2028-03-12"},
+		{"project", "event", "2028-03-01T10:00:00Z", "2028-03-01T11:00:00Z", ""},
+	} {
+		id, err := CreateItem(root, parents[step.parent], NewItem{
+			Type: step.kind, Title: step.kind, Status: fields.Status, Priority: fields.Priority, Severity: fields.Severity,
+			PlannedStart: fields.PlannedStart, PlannedFinish: fields.PlannedFinish, Start: step.start, End: step.end, Due: step.due,
+		})
+		if err != nil {
+			t.Fatalf("create %s: %v", step.kind, err)
+		}
+		parents[step.kind] = id
+	}
+	loaded, err := LoadProject(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for kind, id := range parents {
+		item := findByID(&loaded, id)
+		if item == nil || item.Status != fields.Status || item.Priority != fields.Priority || item.Severity != fields.Severity ||
+			item.PlannedStart != fields.PlannedStart || item.PlannedFinish != fields.PlannedFinish {
+			t.Errorf("%s planning fields: %+v", kind, item)
+		}
+	}
+	event := findByID(&loaded, parents["event"])
+	if event.Start != "2028-03-01T10:00:00Z" || event.End != "2028-03-01T11:00:00Z" {
+		t.Fatalf("event timestamps changed: %+v", event)
+	}
+	task := findByID(&loaded, parents["task"])
+	if task.Due != "2028-03-10" {
+		t.Fatalf("task deadline changed: %+v", task)
+	}
+}
+
+func TestPlanningUpdatePreservesAndRejectsConflicts(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "project.md")
+	original := "---\r\ntype: project\r\nid: project\r\ntitle: Project # keep this comment\r\nstatus: custom\r\nassignees:\r\n  - alice\r\n---\r\n\r\n# Body\r\n"
+	if err := os.WriteFile(path, []byte(original), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	item, version, err := ReadPlanning(root, "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := PlanningFields{Status: item.Status, Priority: "urgent", PlannedStart: "2028-03-01", PlannedFinish: "2028-03-02"}
+	if err := UpdatePlanning(root, "project", version, fields); err != nil {
+		t.Fatal(err)
+	}
+	updated, newVersion, err := ReadPlanning(root, "project")
+	if err != nil || updated.Description != "\r\n# Body\r\n" || updated.Status != "custom" ||
+		len(updated.Assignees) != 1 || updated.Assignees[0] != "alice" || newVersion == version {
+		t.Fatalf("updated item: %+v, %v", updated, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), "# keep this comment") {
+		t.Fatalf("metadata comment lost: %v %q", err, data)
+	}
+	if err := UpdatePlanning(root, "project", version, fields); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale revision accepted: %v", err)
+	}
+	for _, bad := range []PlanningFields{
+		{Status: "invented"}, {Priority: "immediate"}, {Severity: "invented"},
+		{PlannedStart: "2028-02-30"}, {PlannedStart: "2028-03-02", PlannedFinish: "2028-03-01"},
+	} {
+		if err := UpdatePlanning(root, "project", newVersion, bad); !errors.Is(err, ErrInvalidItem) {
+			t.Errorf("invalid fields accepted %+v: %v", bad, err)
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(data) {
+		t.Fatal("failed update modified the document")
+	}
+	external := strings.Replace(string(data), "Project", "External change", 1)
+	if err := os.WriteFile(path, []byte(external), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdatePlanning(root, "project", newVersion, fields); !errors.Is(err, ErrConflict) {
+		t.Fatalf("external change was not detected: %v", err)
+	}
+	after, err = os.ReadFile(path)
+	if err != nil || string(after) != external {
+		t.Fatal("conflict overwrote external change")
+	}
+}

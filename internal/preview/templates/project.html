@@ -1,0 +1,152 @@
+{{define "icon"}}<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  {{if eq . "project"}}<path d="M12 3 4 12h3l-2 4h4l-1 4h8l-1-4h4l-2-4h3z"/><path d="M12 20v2"/>
+  {{else if eq . "epic"}}<path d="m12 3 9 9-9 9-9-9z"/><path d="m9 12 2 2 4-4"/>
+  {{else if eq . "feature"}}<path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="8"/>
+  {{else if eq . "list"}}<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 8h7M9 12h7M9 16h7M7 8h.01M7 12h.01M7 16h.01"/>
+  {{else if eq . "task"}}<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>
+  {{else if eq . "milestone"}}<path d="M5 21V4m0 1h12l-2 4 2 4H5"/>
+  {{else if eq . "event"}}<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>
+  {{else if eq . "plus"}}<path d="M12 5v14M5 12h14"/>
+  {{else if eq . "chevron"}}<path d="m9 18 6-6-6-6"/>
+  {{else if eq . "download"}}<path d="M12 3v12m-4-4 4 4 4-4M4 17v3h16v-3"/>
+  {{else if eq . "board"}}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16"/>
+  {{end}}
+</svg>{{end}}
+
+{{define "add-menu"}}
+{{$options := childOptions .Type}}
+{{if $options}}<details class="add-menu">
+  <summary class="icon-button" aria-label="Add to {{.Title}}" title="Add to {{.Title}}">{{template "icon" "plus"}}</summary>
+  <div class="menu-panel"><span class="menu-label">Add to {{.Title}}</span>
+    {{range $options}}<a href="/new?parent={{$.ID}}&amp;kind={{.Kind}}">{{template "icon" .Kind}}<span>{{.Label}}</span></a>{{end}}
+  </div>
+</details>{{end}}
+{{end}}
+
+{{define "node"}}
+{{$node := .Document}}{{$selected := .SelectedID}}{{$children := visibleChildren $node}}
+<li class="tree-node">
+  <div class="tree-row">
+    <a class="tree-link{{if eq $node.ID $selected}} is-selected{{end}}" href="/?id={{$node.ID}}"{{if eq $node.ID $selected}} aria-current="page"{{end}}>
+      <span class="tree-icon type-{{$node.Type}}">{{template "icon" $node.Type}}</span>
+      <span class="tree-title">{{$node.Title}}</span>
+    </a>
+    {{template "add-menu" $node}}
+  </div>
+  {{if $children}}<details class="tree-children" open>
+    <summary class="tree-toggle" aria-label="Toggle children of {{$node.Title}}" title="Toggle children">{{template "icon" "chevron"}}</summary>
+    <ul>{{range $children}}{{template "node" (treeNode . $selected)}}{{end}}</ul>
+  </details>{{end}}
+</li>
+{{end}}
+
+{{define "project.html"}}
+<!doctype html>
+<html lang="en"{{if ne .Theme "system"}} data-theme="{{.Theme}}"{{end}}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{if .View}}Board{{else}}{{.Selected.Title}}{{end}} · Fir Project</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="brand-mark">{{template "icon" "project"}}</span><span>fir<span class="brand-light">project</span></span></a>
+    <div class="top-actions">
+      <span class="preview-badge">LOCAL PREVIEW</span>
+      <form class="theme-form" method="post" action="/theme">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        {{if .View}}<input type="hidden" name="view" value="{{.View}}">{{else}}<input type="hidden" name="id" value="{{.Selected.ID}}">{{end}}
+        <label for="theme">Theme</label>
+        <select id="theme" name="theme">
+          <option value="system"{{if eq .Theme "system"}} selected{{end}}>System</option>
+          <option value="light"{{if eq .Theme "light"}} selected{{end}}>Light</option>
+          <option value="dark"{{if eq .Theme "dark"}} selected{{end}}>Dark</option>
+        </select>
+        <button type="submit">Apply</button>
+      </form>
+      <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="sign-out" type="submit">Sign out</button></form>
+    </div>
+  </header>
+  <div class="workspace">
+    <aside class="sidebar">
+      <p class="section-label">WORKSPACE</p>
+      <nav class="workspace-nav" aria-label="Project views">
+        <a href="/"{{if and (not .View) (eq .Selected.ID .Project.ID)}} aria-current="page"{{end}}>{{template "icon" "project"}}<span>Overview</span></a>
+        <a href="/?view=board"{{if .View}} aria-current="page"{{end}}>{{template "icon" "board"}}<span>Board</span></a>
+      </nav>
+      <p class="section-label project-label">PROJECT HIERARCHY</p>
+      <nav aria-label="Project hierarchy"><ul class="tree">{{template "node" (treeNode .Project (ifBoardSelected .View .Selected.ID))}}</ul></nav>
+    </aside>
+    <main class="main">
+      {{if .View}}
+      <div class="breadcrumbs"><a href="/">{{.Project.Title}}</a><span>/</span><span>Board</span></div>
+      <div class="content board-content">
+        <div class="board-heading"><div><p class="eyebrow">PROJECT VIEW</p><h1>Task board</h1><p class="muted">Tasks grouped by their current status, including subtasks.</p></div><span class="readonly-badge">READ ONLY</span></div>
+        {{if .Board}}<div class="board" aria-label="Tasks by status">
+          {{range .Board}}<section class="board-column"><h2>{{.Status}} <span>{{len .Tasks}}</span></h2>
+            {{range .Tasks}}<a class="board-card" href="/?id={{.ID}}"><span class="board-card-title">{{template "icon" "task"}} {{.Title}}</span><span class="board-card-meta">{{.ListTitle}}{{if .Due}} · Due {{.Due}}{{end}}</span></a>{{end}}
+          </section>{{end}}
+        </div>{{else}}<div class="empty-card"><strong>No tasks yet</strong><p class="muted">Add a task to a task list to see it here.</p></div>{{end}}
+        <p class="preview-notice">This board is read-only. Open a task to change its status; moving cards is not available yet.</p>
+      </div>
+      {{else}}
+      <div class="breadcrumbs"><a href="/">{{.Project.Title}}</a><span>/</span><span>{{.Selected.Type}}</span></div>
+      <div class="content">
+        <div class="item-heading">
+          <div class="item-symbol type-{{.Selected.Type}}">{{template "icon" .Selected.Type}}</div>
+          <div class="heading-copy"><p class="eyebrow">{{.Selected.Type}}</p><h1>{{.Selected.Title}}</h1></div>
+          <a class="edit-link" href="/edit-planning?id={{.Selected.ID}}">Edit planning</a>
+          {{template "add-menu" .Selected}}
+        </div>
+        <div class="properties">
+          <div><span>Status</span><strong class="status">{{statusLabel .Selected.Status}}</strong></div>
+          <div><span>Priority</span><strong class="field-value">{{if .Selected.Priority}}{{.Selected.Priority}}{{else}}Not set{{end}}</strong></div>
+          <div><span>Severity</span><strong class="field-value">{{if .Selected.Severity}}{{.Selected.Severity}}{{else}}Not set{{end}}</strong></div>
+          <div><span>Start date</span><strong>{{if .Selected.PlannedStart}}{{.Selected.PlannedStart}}{{else}}Not set{{end}}</strong></div>
+          <div><span>Finish date</span><strong>{{if .Selected.PlannedFinish}}{{.Selected.PlannedFinish}}{{else}}Not set{{end}}</strong></div>
+          {{if .Selected.Assignees}}<div><span>Participants</span><strong>{{range $i, $v := .Selected.Assignees}}{{if $i}}, {{end}}{{$v}}{{end}}</strong></div>{{end}}
+          {{if .Selected.Author}}<div><span>Author</span><strong>{{.Selected.Author}}</strong></div>{{end}}
+          {{if .Selected.Created}}<div><span>Created</span><strong>{{.Selected.Created}}</strong></div>{{end}}
+          {{if .Selected.Start}}<div><span>{{if eq .Selected.Type "event"}}Event start{{else}}Task start (legacy){{end}}</span><strong>{{.Selected.Start}}</strong></div>{{end}}
+          {{if .Selected.End}}<div><span>Event end</span><strong>{{.Selected.End}}</strong></div>{{end}}
+          {{if .Selected.Due}}<div><span>Deadline</span><strong>{{.Selected.Due}}</strong></div>{{end}}
+        </div>
+        <section class="description">
+          <h2>Description <span>Markdown</span></h2>
+          {{if .Selected.Description}}<pre>{{.Selected.Description}}</pre>{{else}}<p class="muted">No description yet.</p>{{end}}
+        </section>
+        <section class="children">
+          <div class="section-heading"><h2>Items <span>{{len .Items}}</span></h2>{{template "add-menu" .Selected}}</div>
+          {{range .Items}}<div class="child-row"><a class="child-link" href="/?id={{.ID}}"><span class="tree-icon type-{{.Type}}">{{template "icon" .Type}}</span><span class="child-name">{{.Title}}</span><span class="child-type">{{.Type}}</span></a>{{template "add-menu" .}}</div>{{else}}<p class="muted">No items yet.{{if .AddOptions}} Use the plus icon to add one.{{end}}</p>{{end}}
+        </section>
+        <section class="attachments" aria-label="Attachments">
+          <h2>Attachments <span>{{len .Attachments}}</span></h2>
+          {{range .Attachments}}<a class="child-row attachment-link" href="/attachment?id={{.ID}}"><span class="tree-icon">{{template "icon" "download"}}</span><span class="child-name">{{.Title}}</span><span>Download</span></a>{{else}}<p class="muted">No attachments yet.</p>{{end}}
+          <form class="upload-form" method="post" action="/upload" enctype="multipart/form-data">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <input type="hidden" name="id" value="{{.Selected.ID}}">
+            <label for="file">Add attachment</label>
+            <input id="file" name="file" type="file" required>
+            <button type="submit">Upload</button>
+            <span>Maximum 10 MiB per file.</span>
+          </form>
+        </section>
+        <section class="comments" aria-label="Comments">
+          <h2>Comments <span>{{len .Comments}}</span></h2>
+          {{range .Comments}}
+          <article class="comment">
+            <div class="comment-meta"><strong>{{.Author}}</strong><time datetime="{{.Created}}">{{.Created}}</time></div>
+            <pre>{{.Description}}</pre>
+          </article>
+          {{else}}<p class="muted">No comments yet.</p>{{end}}
+        </section>
+        <p class="preview-notice">This early preview supports editing planning fields. Editing titles or descriptions, accounts, permissions and Git backup are not available yet.</p>
+      </div>
+      {{end}}
+    </main>
+  </div>
+</body>
+</html>
+{{end}}

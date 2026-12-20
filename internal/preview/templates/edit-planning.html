@@ -1,0 +1,32 @@
+{{define "edit-planning.html"}}
+<!doctype html>
+<html lang="en"{{if ne .Theme "system"}} data-theme="{{.Theme}}"{{end}}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Edit planning · Fir Project</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/"><span class="brand-mark">{{template "icon" "project"}}</span><span>fir<span class="brand-light">project</span></span></a><span class="preview-badge">LOCAL PREVIEW</span></header>
+  <main class="form-page">
+    <a class="back-link" href="/?id={{.Item.ID}}">← Back to {{.Item.Title}}</a>
+    <section class="form-card">
+      <p class="eyebrow">{{.Item.Type}} · {{.Item.Title}}</p>
+      <h1>Edit planning</h1>
+      {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+      <form class="item-form" method="post" action="/edit-planning">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="id" value="{{.Item.ID}}">
+        <input type="hidden" name="revision" value="{{.Revision}}">
+        {{template "planning-fields" .Input}}
+        <div class="form-actions">
+          {{if .Conflict}}<a href="/edit-planning?id={{.Item.ID}}">Reload latest values</a>{{else}}<button type="submit">Save changes</button>{{end}}
+          <a href="/?id={{.Item.ID}}">Cancel</a>
+        </div>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
+{{end}}

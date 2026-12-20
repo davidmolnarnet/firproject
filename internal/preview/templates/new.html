@@ -1,0 +1,49 @@
+{{define "new.html"}}
+<!doctype html>
+<html lang="en"{{if ne .Theme "system"}} data-theme="{{.Theme}}"{{end}}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>New {{.Label}} · Fir Project</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="brand-mark">{{template "icon" "project"}}</span><span>fir<span class="brand-light">project</span></span></a>
+    <span class="preview-badge">LOCAL PREVIEW</span>
+  </header>
+  <main class="form-page">
+    <a class="back-link" href="/?id={{.ParentID}}">← Back to {{.ParentTitle}}</a>
+    <section class="form-card">
+      <p class="eyebrow">ADD TO {{.ParentTitle}}</p>
+      <h1>New {{.Label}}</h1>
+      {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+      <form class="item-form" method="post" action="/new">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="parent" value="{{.ParentID}}">
+        <input type="hidden" name="kind" value="{{.Kind}}">
+        <label for="title">Title</label>
+        <input id="title" name="title" value="{{.Input.Title}}" maxlength="200" required autofocus>
+        <label for="description">Description <span>Optional · Markdown</span></label>
+        <textarea id="description" name="description" rows="6">{{.Input.Description}}</textarea>
+        <p class="field-help">Maximum 64 KiB of UTF-8 text.</p>
+        {{template "planning-fields" .Input}}
+        {{if eq .Kind "task"}}
+        <div class="field-grid">
+          <div><label for="start">Task start (legacy) <span>Optional</span></label><input id="start" type="date" name="start" value="{{.Input.Start}}"></div>
+          <div><label for="due">Deadline <span>Optional</span></label><input id="due" type="date" name="due" value="{{.Input.Due}}"></div>
+        </div>
+        {{else if eq .Kind "milestone"}}
+        <label for="due">Due date</label><input id="due" type="date" name="due" value="{{.Input.Due}}" required>
+        {{else if eq .Kind "event"}}
+        <label for="start">Start time</label><input id="start" name="start" value="{{.Input.Start}}" placeholder="2028-03-01T10:00:00+01:00" required>
+        <label for="end">End time</label><input id="end" name="end" value="{{.Input.End}}" placeholder="2028-03-01T11:00:00+01:00" required>
+        <p class="field-help">Use RFC 3339 timestamps with a timezone offset.</p>
+        {{end}}
+        <div class="form-actions"><button type="submit">Create {{.Label}}</button><a href="/?id={{.ParentID}}">Cancel</a></div>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
+{{end}}

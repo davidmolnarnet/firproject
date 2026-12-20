@@ -1,0 +1,34 @@
+{{define "planning-fields"}}
+<div class="field-grid">
+  <div><label for="status">Status</label>
+    <select id="status" name="status">
+      <option value=""{{if eq .Status ""}} selected{{end}}>Not set</option>
+      <option value="open"{{if eq .Status "open"}} selected{{end}}>Open</option>
+      <option value="in-progress"{{if eq .Status "in-progress"}} selected{{end}}>In progress</option>
+      <option value="done"{{if eq .Status "done"}} selected{{end}}>Done</option>
+      {{if not (standardStatus .Status)}}<option value="{{.Status}}" selected>{{.Status}} (existing)</option>{{end}}
+    </select>
+  </div>
+  <div><label for="priority">Priority <span>Optional</span></label>
+    <select id="priority" name="priority">
+      <option value=""{{if eq .Priority ""}} selected{{end}}>Not set</option>
+      <option value="low"{{if eq .Priority "low"}} selected{{end}}>Low</option>
+      <option value="medium"{{if eq .Priority "medium"}} selected{{end}}>Medium</option>
+      <option value="high"{{if eq .Priority "high"}} selected{{end}}>High</option>
+      <option value="urgent"{{if eq .Priority "urgent"}} selected{{end}}>Urgent</option>
+    </select>
+  </div>
+  <div><label for="severity">Severity <span>Optional</span></label>
+    <select id="severity" name="severity">
+      <option value=""{{if eq .Severity ""}} selected{{end}}>Not set</option>
+      <option value="minor"{{if eq .Severity "minor"}} selected{{end}}>Minor</option>
+      <option value="moderate"{{if eq .Severity "moderate"}} selected{{end}}>Moderate</option>
+      <option value="major"{{if eq .Severity "major"}} selected{{end}}>Major</option>
+      <option value="critical"{{if eq .Severity "critical"}} selected{{end}}>Critical</option>
+    </select>
+  </div>
+  <div><label for="planned-start">Start date <span>Optional</span></label><input id="planned-start" type="date" name="planned_start" value="{{.PlannedStart}}"></div>
+  <div><label for="planned-finish">Finish date <span>Optional</span></label><input id="planned-finish" type="date" name="planned_finish" value="{{.PlannedFinish}}"></div>
+</div>
+<p class="field-help">These are planned dates, separate from deadlines and event times.</p>
+{{end}}

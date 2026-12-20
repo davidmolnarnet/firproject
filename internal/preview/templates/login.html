@@ -1,0 +1,27 @@
+{{define "login.html"}}
+<!doctype html>
+<html lang="en"{{if ne .Theme "system"}} data-theme="{{.Theme}}"{{end}}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Fir Project</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <div class="brand"><span class="brand-mark">{{template "icon" "project"}}</span><span>fir<span class="brand-light">project</span></span></div>
+    <p class="eyebrow">LOCAL PREVIEW</p>
+    <h1>Welcome to Fir Project</h1>
+    <p class="muted">Enter the temporary access code shown in your terminal.</p>
+    {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+    <form method="post" action="/login">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label for="code">Access code</label>
+      <input id="code" name="code" type="password" autocomplete="off" required autofocus>
+      <button type="submit">Sign in <span aria-hidden="true">→</span></button>
+    </form>
+    <p class="footnote">This preview is available only on this computer.</p>
+  </main>
+</body>
+</html>
+{{end}}
