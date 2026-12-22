@@ -2,7 +2,7 @@
 
 ## Development status and risk
 
-**Fir Project is under active development. It is experimental, risky to use in
+**FirProject is under active development. It is experimental, risky to use in
 its current state, and not suitable for production. Do not use it to manage
 production, sensitive, or irreplaceable data.**
 
@@ -47,7 +47,7 @@ development state. A newer commit is not a production-readiness guarantee.
 
 Send suspected security issues privately to
 **[info@firproject.com](mailto:info@firproject.com)**.
-Use a subject such as **`[SECURITY] Fir Project: short issue summary`**.
+Use a subject such as **`[SECURITY] FirProject: short issue summary`**.
 You do not need a complete diagnosis to report a concern.
 
 Do not disclose exploitable details in public issues, discussions, or pull

@@ -1,9 +1,11 @@
-# Fir Project development guide
+# FirProject development guide
 
 ## Product and decisions
 
-- Fir Project is a free, open-source, self-hosted project management tool.
+- FirProject is a free, open-source, self-hosted project management tool.
   Aim for a secure, lightweight application with a fast, modern web UI.
+- The official product name is **FirProject**, with this exact casing and no
+  space. Preserve existing technical identifiers, commands, and file paths.
 - Security-first is a mandatory design and development principle. Evaluate
   security implications before implementation, prefer safe defaults and least
   privilege, and never weaken protections for feature speed or convenience.

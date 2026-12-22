@@ -12,7 +12,7 @@ authentication file is specified.
 Create a dedicated directory outside your project **and** outside any Git
 repository. On Unix, use mode `0700` for that directory and `0600` for the
 configuration file. On Windows, restrict its ACL to the operating-system
-account running Fir Project. Do not put credentials in the project content,
+account running FirProject. Do not put credentials in the project content,
 attachments, source repository, command-line arguments, or backups shared with
 project readers.
 
@@ -153,7 +153,7 @@ cookie, a nonce, and PKCE. Normal application cookies remain SameSite=Strict.
 Only the `openid` scope is requested; provider access/refresh tokens are not
 saved, added to URLs, or written into project content. Sign-out invalidates the
 local session, **not** the provider's SSO session. Disabling an account only at
-the provider does not immediately revoke an existing Fir Project session;
+the provider does not immediately revoke an existing FirProject session;
 disable it in the local configuration for immediate request-time revocation.
 
 Startup discovery and token/key requests are bounded and HTTPS-only.

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/images/fir-project.svg" width="72" height="72" alt="Fir Project fir tree logo">
+  <img src="docs/images/fir-project.svg" width="72" height="72" alt="FirProject fir tree logo">
 </p>
 
-<h1 align="center">Fir Project</h1>
+<h1 align="center">FirProject</h1>
 
 <p align="center">
   <strong>Self-hosted project management. Human-readable files. Git backups.</strong>
@@ -15,7 +15,7 @@
   <a href="#documentation">Documentation</a>
 </p>
 
-Fir Project is a free, open-source project management tool for personal and
+FirProject is a free, open-source project management tool for personal and
 small-team projects. It combines a modern web UI with project content stored as
 readable Markdown and YAML files, with optional Git-backed history and backups.
 The name **fir** refers to the fir tree.
@@ -26,7 +26,7 @@ The name **fir** refers to the fir tree.
 
 ## Preview
 
-![Fir Project task board in the light theme, with project navigation and tasks grouped by status](docs/images/preview-board.png)
+![FirProject task board in the light theme, with project navigation and tasks grouped by status](docs/images/preview-board.png)
 
 *The current local preview, zoomed out to show the board and navigation, with
 illustrative demo data. The interface is under active development; the screenshot
@@ -51,7 +51,7 @@ does not represent the planned UI redesign.*
 
 ## Motivation and inspiration
 
-Fir Project is inspired primarily by two projects:
+FirProject is inspired primarily by two projects:
 
 - [LeafWiki](https://leafwiki.com/) ([source code](https://github.com/perber/leafwiki)):
   its free and open-source approach and Git-based backups.
@@ -61,7 +61,7 @@ Fir Project is inspired primarily by two projects:
 The goal is to combine the free, open-source, Git-backed foundation inspired by
 LeafWiki with the approachable, feature-rich project-management experience
 inspired by Freedcamp. Future development should selectively adapt ideas that
-fit Fir Project, while keeping it self-hosted, secure, lightweight, and intuitive.
+fit FirProject, while keeping it self-hosted, secure, lightweight, and intuitive.
 
 ## Current status
 

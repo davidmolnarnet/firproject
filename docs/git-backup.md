@@ -1,11 +1,11 @@
 # Automatic Git backups
 
 Git is an optional **backup destination**, not a second editing interface.
-Each project has one authoritative Fir Project server, with multiple browser
+Each project has one authoritative FirProject server, with multiple browser
 users. Concurrent browser edits are resolved in the application before their
 saved result is backed up. Collaborative live typing is not implemented.
 
-The original project directory stays where it is. Fir Project copies validated
+The original project directory stays where it is. FirProject copies validated
 snapshots to a dedicated Git working directory, coalesces saves into local
 commits, and pushes to `origin` when configured. It never pulls, merges remote
 files into the live project, force-pushes, or adopts an existing repository.
@@ -113,7 +113,7 @@ command-line arguments.
 
 For HTTPS, configure a trusted noninteractive credential helper specifically
 for the backup repository using your platform's private credential store.
-Fir Project ignores ambient `GIT_*` variables and system/global Git
+FirProject ignores ambient `GIT_*` variables and system/global Git
 configuration to prevent operations from being redirected into another
 repository. Therefore, a helper configured only in global Git configuration
 is not inherited. Avoid helpers that store tokens as plaintext or contain a
