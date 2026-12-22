@@ -4,6 +4,11 @@
 
 - Fir Project is a free, open-source, self-hosted project management tool.
   Aim for a secure, lightweight application with a fast, modern web UI.
+- Security-first is a mandatory design and development principle. Evaluate
+  security implications before implementation, prefer safe defaults and least
+  privilege, and never weaken protections for feature speed or convenience.
+  This does not imply production readiness; preserve the development-risk
+  warnings and follow [the security policy](SECURITY.md) for private reporting.
 - The two primary inspirations are [LeafWiki](https://leafwiki.com/)
   ([source](https://github.com/perber/leafwiki)) for its free and open-source
   approach and Git backups, and [Freedcamp](https://freedcamp.com/) for its UI
@@ -117,12 +122,22 @@
   discussions without separating item comments from their owners.
 - Add browser-based backup administration and recovery; extend operational
   validation without weakening repository isolation or credential handling.
-- Add Docker deployment, operational documentation, and production hardening.
+- Establish a deployment pipeline.
+- Create versioned releases.
+- Generate release notes for every release.
+- Add Docker deployment, including building container images and publishing
+  them to Docker Hub.
+- Add operational documentation and production hardening. Releases and container
+  images must retain the experimental, local-only, and non-production warnings
+  while those limitations remain.
 
 ## Development and verification
 
 - Read existing code and tests before changes; keep changes focused and update
   related documentation. Preserve existing project data and surface errors.
+- Include security considerations in design, implementation, and verification.
+  Keep security reports and sensitive reproduction details out of public issues
+  and contributions; use the reporting process in [SECURITY.md](SECURITY.md).
 - Use standard Go tooling. Run targeted tests for a change; common checks are
   `go test ./...`, `go test -race ./...`, and `go vet ./...`.
 - Keep the preview's host checks, sessions, CSRF protections, security headers,

@@ -1,8 +1,53 @@
-# Fir Project
+<p align="center">
+  <img src="docs/images/fir-project.svg" width="72" height="72" alt="Fir Project fir tree logo">
+</p>
 
-Fir Project is a planned self-hosted, open-source project management tool.
-Its project content is intended to be readable as Markdown files and backed up
-with Git.
+<h1 align="center">Fir Project</h1>
+
+<p align="center">
+  <strong>Self-hosted project management. Human-readable files. Git backups.</strong>
+</p>
+
+<p align="center">
+  <a href="#run">Quick start</a> &middot;
+  <a href="#current-status">Features</a> &middot;
+  <a href="#planned-features">Roadmap</a> &middot;
+  <a href="#documentation">Documentation</a>
+</p>
+
+Fir Project is a free, open-source project management tool for personal and
+small-team projects. It combines a modern web UI with project content stored as
+readable Markdown and YAML files, with optional Git-backed history and backups.
+The name **fir** refers to the fir tree.
+
+> **Early local preview, not production-ready.** The server binds only to
+> `127.0.0.1`. Do not expose or proxy it to a network, even with individual
+> accounts, and do not use it to manage production data yet.
+
+## Preview
+
+![Fir Project task board in the light theme, with project navigation and tasks grouped by status](docs/images/preview-board.png)
+
+*The current local preview, zoomed out to show the board and navigation, with
+illustrative demo data. The interface is under active development; the screenshot
+does not represent the planned UI redesign.*
+
+## Table of contents
+
+- [Preview](#preview)
+- [Motivation and inspiration](#motivation-and-inspiration)
+- [Current status](#current-status)
+- [Planned features](#planned-features)
+- [Run](#run)
+  - [Start a new project](#start-a-new-project)
+  - [CLI commands and the example project](#cli-commands-and-the-example-project)
+- [Using the preview](#using-the-preview)
+  - [Editing and conflicts](#editing-and-conflicts)
+  - [Gantt and calendar](#gantt-and-calendar)
+  - [Time tracking](#time-tracking)
+- [Safety and limitations](#safety-and-limitations)
+- [Documentation](#documentation)
+- [License](#license)
 
 ## Motivation and inspiration
 
@@ -21,21 +66,26 @@ fit Fir Project, while keeping it self-hosted, secure, lightweight, and intuitiv
 ## Current status
 
 Development is at an early stage. This repository currently contains a
-local web preview, validator and JSON viewer for project hierarchies, task
-dates, milestones, events and comments. The preview supports creating items,
-light and dark themes, attachment uploads, item comment creation, title and
-description editing, planning-field editing, a Gantt timeline, a month calendar, and an
-interactive task board grouped by the status stored in each task. Board cards
-can be dragged or moved with their status control, including nested subtasks.
-Stale edits and board moves are rejected instead of overwriting newer versions.
-Optional local accounts and OpenID Connect sign-in provide editor/viewer
-project roles; see [account setup](docs/authentication.md).
-Optional [Git backup](docs/git-backup.md) supports dedicated or shared repositories,
-coalesced local commits, and automatic push to a configured remote.
-Owner-local time tracking supports persistent start/stop timers and manual
-records, with one active timer per user per project.
-It does not yet provide calendar synchronization or Docker
-deployment. Do not use it to manage production data yet.
+local web preview, a content validator, and a JSON viewer. Available today:
+
+- **Structured projects:** epics, features, task lists, tasks, recursively nested
+  subtasks, milestones, and events.
+- **Planning and editing:** titles, descriptions, status, priority, severity,
+  planned dates, and conflict-aware saves.
+- **Multiple views:** an interactive Kanban board, a read-only Gantt timeline,
+  and a monthly calendar.
+- **Item-local collaboration:** comments and attachment uploads/downloads.
+- **Time tracking:** persistent timers and manual records, with one active
+  timer per user per project.
+- **Appearance:** light, dark, and system themes.
+- **Optional accounts:** local-password and OpenID Connect sign-in with
+  editor/viewer project roles; see [account setup](docs/authentication.md).
+- **Optional Git backup:** dedicated or shared backup repositories, coalesced
+  local commits, and automatic push to a configured remote;
+  see [Git backup](docs/git-backup.md).
+
+Calendar synchronization, Docker deployment, and the redesigned workspace and
+settings UI are not implemented yet. See the roadmap below.
 
 ## Planned features
 
@@ -55,6 +105,11 @@ deployment. Do not use it to manage production data yet.
   manual configuration-file edits. This is a target, not the current behavior.
 - [ ] Agree on the roles and personas, their responsibilities, and a permission
   matrix covering application and project settings before implementing them.
+- [ ] Establish a deployment pipeline.
+- [ ] Create versioned releases.
+- [ ] Generate release notes for every release.
+- [ ] Add Docker deployment, including building container images and publishing
+  them to Docker Hub.
 
 These are planned changes, not implemented behavior. Task lists and the current
 navigation remain available until their replacements and migration are ready.
@@ -65,43 +120,58 @@ Other remaining work:
 - Account administration UI, password recovery, and network authentication hardening.
 - Comment editing and deletion, and calendar integration.
 - Browser-based backup configuration and recovery.
-- Docker deployment.
 
 ## Run
 
-Go 1.25 or newer is required.
+Go 1.25 or newer is required to build or run from source. Run the following
+commands from the repository root.
+
+### Start a new project
+
+Build the standalone executable and create a disposable local project:
 
 ```sh
+go build -o firproject ./cmd/firproject
+mkdir -p data
+./firproject init data/my-project my-project "My project"
+./firproject serve data/my-project
+```
+
+The project directory must not already exist when running `init`. On subsequent
+starts, run only the `serve` command. The executable commands above are for
+Linux and macOS; on Windows, build and run `firproject.exe`.
+
+Open the **URL printed in the terminal** and sign in with the temporary access
+code shown there. The code changes on each start; keep it private. Stop the
+preview with Ctrl+C. The project files remain in `data/my-project`.
+
+### CLI commands and the example project
+
+The CLI can also be run directly through Go:
+
+```sh
+go run ./cmd/firproject init path/to/new-project my-project "My project"
 go run ./cmd/firproject validate path/to/project
 go run ./cmd/firproject show path/to/project
 go run ./cmd/firproject serve path/to/project
-go run ./cmd/firproject init path/to/new-project my-project "My project"
 go test ./...
 ```
 
-To try the web preview, run `go run ./cmd/firproject serve examples/website`
-and open the URL shown in the terminal. Sign in with the temporary access code
-printed there. The code changes on each start; keep it private. Stop the
-preview with Ctrl+C.
+To browse the included sample, run
+`go run ./cmd/firproject serve examples/website`. Changes made in that preview
+modify the tracked example files; use a separate project for experiments.
 
-You can also build a standalone executable with
-`go build -o firproject ./cmd/firproject` and run
-`./firproject serve examples/website` on Linux or macOS.
-To start a new project instead of using the example, use the `init` command
-above, then run `go run ./cmd/firproject serve path/to/new-project` (or use the
-standalone executable if built).
+Serve flags must precede the project directory, for example
+`./firproject serve --port 8080 data/my-project`. Without `--port`, the server
+selects an available port.
 
-The preview listens only on `127.0.0.1`, not the network. By default it uses a
-single temporary shared access code. Individual accounts require an explicit
-private authentication configuration; they do not enable network access.
-It uses plain HTTP suitable only for this local preview: do not expose
-or proxy it to a network. It reloads content on each page request. Item
-edits detect stale versions, but cannot prevent a simultaneous external write
-between the final check and publication. Do not edit project files externally
-or run multiple preview servers on the same project while using the preview.
-Attachments are stored with the project, limited to 10 MiB each, and served as
-downloads without malware scanning. Git backup requires explicit setup; without
-it, back up the project directory yourself. Treat downloaded files as untrusted.
+## Using the preview
+
+Use the **plus icons** beside items to add content. The sidebar provides
+**Overview**, **Board**, **Gantt**, and **Calendar** views. Use the theme selector
+to switch between light, dark, and system appearance.
+
+### Editing and conflicts
 
 Comments can be posted directly on their owning item. In this shared-access
 preview, new comments use the `preview` author identifier, not a verified
@@ -118,6 +188,8 @@ draft and displays the latest saved fields alongside it. Merge the changes and
 choose **Save reviewed changes**; if the item changed again, review repeats
 instead of overwriting it. Real-time collaborative typing is not implemented.
 
+### Gantt and calendar
+
 The **Gantt** view shows work items in hierarchy order using only their planned
 start and finish dates. Both dates are inclusive. A dot marks an item with only
 one planned date; items with neither remain visible as unscheduled. Task
@@ -132,6 +204,8 @@ UTC and their end is exclusive. Navigate months or use the month picker; theme
 changes retain your selected month. The calendar is read-only and does not
 synchronize with Google Calendar yet.
 
+### Time tracking
+
 The **Time tracking** section on each item supports a running timer and manual
 past-time entries. Timestamps are UTC. A timer survives sign-out and server
 restarts; another timer cannot start for the same account in that project until
@@ -141,8 +215,41 @@ overlap; they do not stop timers. Totals cover the selected item, not descendant
 and refresh when the page loads. Existing records cannot be edited or deleted
 yet. Git snapshots include the time records.
 
-See [the content format](docs/content-format.md) for the directory layout and
-metadata. The format is experimental and may change before the first release.
+## Safety and limitations
+
+- **Local-only:** the preview uses plain HTTP on `127.0.0.1`. Never expose or
+  proxy it to a network, even when individual accounts are enabled.
+- **Authentication:** the default is a temporary shared access code. Individual
+  accounts require an explicit private authentication configuration.
+- **One server per project:** content reloads on each page request. Stale edits
+  and board moves are rejected, but the final check and publication are not
+  atomic against external writers. Do not edit project files externally or
+  run multiple preview servers on the same project.
+- **Untrusted attachments:** files are limited to 10 MiB each, served as
+  downloads, and not malware-scanned. Treat downloaded files as untrusted.
+- **Explicit backups:** Git backup requires setup. Without it, back up the
+  project directory yourself.
+- **Experimental format:** the on-disk format may change before the first
+  release. Do not rely on the preview for production data.
+
+Development follows a **security-first** principle, but the current software
+remains risky and is not suitable for production. Report suspected security
+issues privately to [info@firproject.com](mailto:info@firproject.com), following
+the [security policy](SECURITY.md), rather than posting details publicly.
+
+## Documentation
+
+- [Content format](docs/content-format.md): directory layout, metadata, and
+  interrupted-write recovery.
+- [Authentication](docs/authentication.md): local accounts, OpenID Connect, and
+  editor/viewer permissions.
+- [Git backup](docs/git-backup.md): repository setup, remote push, and recovery.
+- [Development guide](AGENTS.md): product decisions, remaining work, and
+  verification guidelines.
+- [Code of Conduct](CODE_OF_CONDUCT.md): community standards, based on the
+  Contributor Covenant 2.1.
+- [Security policy](SECURITY.md): development risks, supported versions, and
+  private vulnerability reporting.
 
 ## License
 
