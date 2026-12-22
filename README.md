@@ -18,7 +18,6 @@
 FirProject is a free, open-source project management tool for personal and
 small-team projects. It combines a modern web UI with project content stored as
 readable Markdown and YAML files, with optional Git-backed history and backups.
-The name **fir** refers to the fir tree.
 
 > **Early local preview, not production-ready.** The server binds only to
 > `127.0.0.1`. Do not expose or proxy it to a network, even with individual
@@ -36,6 +35,7 @@ does not represent the planned UI redesign.*
 
 - [Preview](#preview)
 - [Motivation and inspiration](#motivation-and-inspiration)
+- [Why the name FirProject?](#why-the-name-firproject)
 - [Current status](#current-status)
 - [Planned features](#planned-features)
 - [Run](#run)
@@ -62,6 +62,13 @@ The goal is to combine the free, open-source, Git-backed foundation inspired by
 LeafWiki with the approachable, feature-rich project-management experience
 inspired by Freedcamp. Future development should selectively adapt ideas that
 fit FirProject, while keeping it self-hosted, secure, lightweight, and intuitive.
+
+## Why the name FirProject?
+
+The name **fir** refers to the fir tree and its branching structure. Just as
+branches divide into smaller branches, projects break down into smaller units
+of work. Subtasks can have subtasks of their own, allowing the hierarchy to
+grow as deep as your project needs.
 
 ## Current status
 
