@@ -1,0 +1,46 @@
+{{define "time-tracking"}}
+<section class="time-tracking" id="time-tracking" aria-label="Time tracking">
+  <h2>Time tracking <span>Total on this item: {{.Time.Total}} (hh:mm:ss)</span></h2>
+  {{if .TimeError}}<p class="error" role="alert">{{.TimeError}}</p>{{end}}
+  {{if .Time.Active}}<div class="running-timer">
+    <p>Your timer is running on <a href="/?id={{.Time.Active.OwnerID}}#time-tracking">{{.Time.Active.OwnerTitle}}</a>.
+      <strong class="timer-duration" data-timer-elapsed="{{.Time.Active.Seconds}}">{{.Time.Active.Duration}}</strong>
+    </p>
+    {{if .CanEdit}}<form method="post" action="/time">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="action" value="stop">
+      <input type="hidden" name="id" value="{{.Time.Active.OwnerID}}">
+      <input type="hidden" name="entry" value="{{.Time.Active.Entry.ID}}">
+      <input type="hidden" name="revision" value="{{.Time.Active.Entry.Revision}}">
+      <button class="edit-link" type="submit">Stop timer</button>
+    </form>{{end}}
+  </div>{{else if .CanEdit}}<form class="timer-start" method="post" action="/time">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="action" value="start">
+    <input type="hidden" name="id" value="{{.Selected.ID}}">
+    <button class="edit-link" type="submit">Start timer on this item</button>
+  </form>{{end}}
+  <p class="field-help">Times are UTC. A running timer survives restarts; only one can run per account in this project. The total covers this item, not its children.</p>
+  {{range .Time.Entries}}<article class="time-entry">
+    <div><strong>{{.Author}}</strong> <span>{{.Source}} · {{.Duration}}</span></div>
+    <p><time datetime="{{.Started}}">{{.Started}}</time> to {{if .Finished}}<time datetime="{{.Finished}}">{{.Finished}}</time>{{else}}running{{end}}</p>
+    {{if .Notes}}<p>{{.Notes}}</p>{{end}}
+  </article>{{else}}<p class="muted">No tracked time on this item yet.</p>{{end}}
+  {{if .CanEdit}}<details class="manual-time"{{if .TimeError}} open{{end}}>
+    <summary>Add time manually</summary>
+    <form class="item-form" method="post" action="/time">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="action" value="manual">
+      <input type="hidden" name="id" value="{{.Selected.ID}}">
+      <div class="field-grid">
+        <div><label for="time-started">Started (UTC)</label><input id="time-started" name="started" type="datetime-local" step="1" value="{{.TimeInput.Started}}" required></div>
+        <div><label for="time-finished">Finished (UTC)</label><input id="time-finished" name="finished" type="datetime-local" step="1" value="{{.TimeInput.Finished}}" required></div>
+      </div>
+      <label for="time-notes">Notes <span>Optional · maximum 1000 UTF-8 bytes</span></label>
+      <textarea id="time-notes" name="notes" rows="2" maxlength="1000">{{.TimeInput.Notes}}</textarea>
+      <p class="field-help">Only past time can be recorded. Manual records may overlap other records; they do not stop a running timer.</p>
+      <div class="form-actions"><button type="submit">Save time entry</button></div>
+    </form>
+  </details>{{end}}
+</section>
+{{end}}

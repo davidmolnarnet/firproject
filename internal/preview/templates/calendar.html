@@ -1,0 +1,31 @@
+{{define "calendar"}}
+<div class="breadcrumbs"><a href="/">{{.Project.Title}}</a><span>/</span><span>Calendar</span></div>
+<div class="content calendar-content">
+  <div class="board-heading"><div><p class="eyebrow">PROJECT VIEW</p><h1>Calendar</h1><p class="muted">Planned dates, deadlines, milestones, and events. Event times are displayed in UTC.</p></div><span class="readonly-badge">READ ONLY</span></div>
+  <nav class="calendar-controls" aria-label="Calendar month">
+    {{if .Calendar.Previous}}<a class="edit-link" href="/?view=calendar&amp;month={{.Calendar.Previous}}" aria-label="Previous month">Previous</a>{{end}}
+    <h2>{{.Calendar.Label}}</h2>
+    {{if .Calendar.Next}}<a class="edit-link" href="/?view=calendar&amp;month={{.Calendar.Next}}" aria-label="Next month">Next</a>{{end}}
+    <form method="get" action="/">
+      <input type="hidden" name="view" value="calendar">
+      <label for="calendar-month">Month</label>
+      <input id="calendar-month" name="month" type="month" value="{{.Calendar.Month}}" required>
+      <button class="edit-link" type="submit">Show</button>
+    </form>
+  </nav>
+  <p class="calendar-legend"><span class="calendar-planned">Planned</span><span class="calendar-deadline">Deadline</span><span class="calendar-milestone">Milestone</span><span class="calendar-event">Event (UTC)</span></p>
+  {{if not .Calendar.Entries}}<p class="muted">No scheduled items in this month. Items without dates remain available in the project hierarchy.</p>{{end}}
+  <div class="calendar-scroll" role="region" aria-label="Monthly schedule" tabindex="0">
+    <table class="calendar-table">
+      <caption>{{.Calendar.Label}}. Weeks start on Monday. Planned ranges include both dates; event end times are exclusive.</caption>
+      <thead><tr><th scope="col">Monday</th><th scope="col">Tuesday</th><th scope="col">Wednesday</th><th scope="col">Thursday</th><th scope="col">Friday</th><th scope="col">Saturday</th><th scope="col">Sunday</th></tr></thead>
+      <tbody>{{range .Calendar.Weeks}}<tr>{{range .}}<td{{if .Today}} class="calendar-today"{{end}}>
+        {{if .Number}}<time datetime="{{.Date}}"{{if .Today}} aria-current="date"{{end}}>{{.Number}}</time>
+        {{range .Entries}}<a class="calendar-entry calendar-{{.Kind}}" href="/?id={{.ID}}"><strong>{{.Title}}</strong><span>{{.Detail}}</span>{{if .Path}}<small>{{.Path}}</small>{{end}}</a>{{end}}
+        {{end}}
+      </td>{{end}}</tr>{{end}}</tbody>
+    </table>
+  </div>
+  <p class="preview-notice">Read-only calendar. Open an item to edit its available fields. Legacy task start dates are not planned dates. Google Calendar synchronization is not implemented yet.</p>
+</div>
+{{end}}

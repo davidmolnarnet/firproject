@@ -1,0 +1,28 @@
+{{define "gantt"}}
+<div class="breadcrumbs"><a href="/">{{.Project.Title}}</a><span>/</span><span>Gantt</span></div>
+<div class="content gantt-content">
+  <div class="board-heading"><div><p class="eyebrow">PROJECT VIEW</p><h1>Gantt timeline</h1><p class="muted">Planned dates across the project hierarchy. Open an item to edit its schedule.</p></div><span class="readonly-badge">READ ONLY</span></div>
+  {{if .Gantt.HasDates}}<p class="field-help">Range: {{.Gantt.RangeStart}} to {{.Gantt.RangeFinish}}. Bars include both dates; dots mark a single known start or finish, not a duration.</p>{{else}}<div class="empty-card"><strong>No planned dates yet</strong><p class="muted">Use Edit planning on an item to set its start and finish dates. Deadlines and event times do not set the planned schedule.</p></div>{{end}}
+  <div class="gantt-scroll" role="region" aria-label="Planned schedule" tabindex="0">
+    <table class="gantt-table">
+      <caption>Project items in hierarchy order, including unscheduled items and nested subtasks.</caption>
+      <thead><tr><th scope="col">Item</th><th scope="col">Start date</th><th scope="col">Finish date</th><th scope="col">
+        <span class="sr-only">Planned timeline</span>
+        <svg class="gantt-axis" viewBox="0 0 720 32" aria-hidden="true">{{range .Gantt.Ticks}}<text x="{{.X}}" y="20" text-anchor="{{.Anchor}}">{{.Date}}</text>{{end}}</svg>
+      </th></tr></thead>
+      <tbody>{{range .Gantt.Rows}}<tr>
+        <th scope="row"><a class="gantt-item" href="/?id={{.ID}}"><span class="tree-icon type-{{.Type}}">{{template "icon" .Type}}</span><span>{{.Title}}<small>{{if .Path}}{{.Path}} / {{end}}{{.Type}}</small></span></a></th>
+        <td>{{if .PlannedStart}}{{.PlannedStart}}{{else}}Not set{{end}}</td>
+        <td>{{if .PlannedFinish}}{{.PlannedFinish}}{{else}}Not set{{end}}</td>
+        <td>{{if .Scheduled}}
+          <svg class="gantt-bar type-{{.Type}}" viewBox="0 0 720 36" role="img" aria-label="{{.Title}}: start {{if .PlannedStart}}{{.PlannedStart}}{{else}}not set{{end}}, finish {{if .PlannedFinish}}{{.PlannedFinish}}{{else}}not set{{end}}">
+            <line class="gantt-track" x1="20" x2="700" y1="18" y2="18"/>
+            {{if .Partial}}<circle cx="{{.X}}" cy="18" r="5"/>{{else}}<rect x="{{.X}}" y="10" width="{{.Width}}" height="16" rx="4"/>{{end}}
+          </svg>
+        {{else}}<span class="gantt-unscheduled">Not scheduled</span>{{end}}</td>
+      </tr>{{end}}</tbody>
+    </table>
+  </div>
+  <p class="preview-notice">This timeline is read-only. Dependencies, progress estimates, and drag-to-reschedule are not implemented.</p>
+</div>
+{{end}}

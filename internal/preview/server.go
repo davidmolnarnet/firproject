@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/davidmolnarnet/firproject/internal/content"
+	"github.com/davidmolnarnet/firproject/internal/identity"
 )
 
 //go:embed templates/*.html static/*.css static/*.js
@@ -35,8 +36,11 @@ const (
 )
 
 type session struct {
-	csrf    string
-	expires time.Time
+	csrf     string
+	expires  time.Time
+	userID   string
+	role     string
+	revision [32]byte
 }
 
 // Server is an authenticated project preview for loopback use.
@@ -54,24 +58,43 @@ type Server struct {
 	contentMu   sync.RWMutex
 	sessions    map[string]session
 	attempts    []time.Time
+	accountPath string
+	accounts    *identity.Config
+	dummyHash   []byte
+	oidc        *oidcAuthentication
+	pendingOIDC map[string]oidcAttempt
+	backup      *backupState
 }
 
 type pageData struct {
-	Project     content.Document
-	Selected    content.Document
-	Items       []content.Document
-	Comments    []pageComment
-	Attachments []content.Document
-	AddOptions  []childOption
-	CSRF        string
-	Theme       string
-	View        string
-	Board       []boardColumn
+	Project      content.Document
+	Selected     content.Document
+	Items        []content.Document
+	Comments     []pageComment
+	Attachments  []content.Document
+	AddOptions   []childOption
+	CSRF         string
+	Theme        string
+	View         string
+	Board        []boardColumn
+	Gantt        ganttData
+	Calendar     calendarData
+	CommentBody  string
+	CommentError string
+	CanEdit      bool
+	Accounts     bool
+	UserID       string
+	Role         string
+	Backup       *backupView
+	Time         timeData
+	TimeInput    timeInput
+	TimeError    string
 }
 
 type treeNodeData struct {
 	Document   content.Document
 	SelectedID string
+	CanEdit    bool
 }
 
 type boardTask struct {
@@ -80,8 +103,9 @@ type boardTask struct {
 }
 
 type boardColumn struct {
-	Status string
-	Tasks  []boardTask
+	Status      string
+	StatusValue string
+	Tasks       []boardTask
 }
 
 type pageComment struct {
@@ -106,9 +130,12 @@ type newPageData struct {
 }
 
 type loginData struct {
-	CSRF  string
-	Error string
-	Theme string
+	CSRF     string
+	Error    string
+	Theme    string
+	Accounts bool
+	OIDC     bool
+	Local    bool
 }
 
 type editPageData struct {
@@ -119,6 +146,7 @@ type editPageData struct {
 	Theme    string
 	Error    string
 	Conflict bool
+	Latest   *content.Document
 }
 
 // AccessCode returns a cryptographically random, temporary preview credential.
@@ -148,8 +176,8 @@ func New(root, host, code string, logger *log.Logger) (*Server, error) {
 		return nil, fmt.Errorf("load project: %w", err)
 	}
 	templates, err := template.New("").Funcs(template.FuncMap{
-		"treeNode": func(document content.Document, selectedID string) treeNodeData {
-			return treeNodeData{Document: document, SelectedID: selectedID}
+		"treeNode": func(document content.Document, selectedID string, canEdit bool) treeNodeData {
+			return treeNodeData{Document: document, SelectedID: selectedID, CanEdit: canEdit}
 		},
 		"visibleChildren": visibleChildren,
 		"childOptions":    childOptions,
@@ -158,7 +186,7 @@ func New(root, host, code string, logger *log.Logger) (*Server, error) {
 			return status == "" || status == "open" || status == "in-progress" || status == "done"
 		},
 		"ifBoardSelected": func(view, id string) string {
-			if view == "board" {
+			if view != "" {
 				return ""
 			}
 			return id
@@ -183,6 +211,15 @@ func New(root, host, code string, logger *log.Logger) (*Server, error) {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.backup != nil && backupMutation(r) {
+		response := &backupResponse{ResponseWriter: w}
+		w = response
+		defer func() {
+			if response.status == http.StatusSeeOther && response.Header().Get("Location") != "/login" {
+				s.requestBackup()
+			}
+		}()
+	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
@@ -191,6 +228,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Host != s.host {
 		http.Error(w, "Invalid host", http.StatusBadRequest)
 		return
+	}
+	if s.accountPath != "" && r.URL.Path != "/static/app.css" && r.URL.Path != "/static/app.js" {
+		var ok bool
+		r, ok = s.authorizeAccounts(w, r)
+		if !ok {
+			return
+		}
 	}
 	switch r.URL.Path {
 	case "/static/app.css":
@@ -213,6 +257,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/login":
 		s.login(w, r)
+	case "/oidc/login":
+		s.oidcLogin(w, r)
+	case "/oidc/callback":
+		s.oidcCallback(w, r)
 	case "/logout":
 		s.logout(w, r)
 	case "/theme":
@@ -225,6 +273,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.newItem(w, r)
 	case "/edit-planning":
 		s.editPlanning(w, r)
+	case "/edit-text":
+		s.editText(w, r)
+	case "/move-status":
+		s.moveStatus(w, r)
+	case "/comment":
+		s.addComment(w, r)
+	case "/time":
+		s.trackTime(w, r)
 	case "/":
 		s.project(w, r)
 	default:
@@ -251,33 +307,21 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Too many attempts. Try again in one minute.", http.StatusTooManyRequests)
 			return
 		}
-		hash := sha256.Sum256([]byte(r.PostForm.Get("code")))
-		if subtle.ConstantTimeCompare(hash[:], s.codeHash[:]) != 1 {
-			s.loginPage(w, r, "Incorrect access code.")
-			return
-		}
-		id, err := AccessCode()
-		if err != nil {
-			s.internalError(w, "create session", err)
-			return
-		}
-		csrf, err := AccessCode()
-		if err != nil {
-			s.internalError(w, "create session token", err)
-			return
-		}
-		s.mu.Lock()
-		now := time.Now()
-		for key, existing := range s.sessions {
-			if !now.Before(existing.expires) {
-				delete(s.sessions, key)
+		if config := requestAccounts(r); config != nil {
+			user, ok := config.LocalLogin(r.PostForm.Get("username"), r.PostForm.Get("password"), s.dummyHash)
+			if !ok {
+				s.loginPage(w, r, "Incorrect username or password.")
+				return
 			}
+			s.startSession(w, r, user, config.Revision)
+		} else {
+			hash := sha256.Sum256([]byte(r.PostForm.Get("code")))
+			if subtle.ConstantTimeCompare(hash[:], s.codeHash[:]) != 1 {
+				s.loginPage(w, r, "Incorrect access code.")
+				return
+			}
+			s.startSession(w, r, identity.User{}, [32]byte{})
 		}
-		s.sessions[id] = session{csrf: csrf, expires: now.Add(sessionAge)}
-		s.mu.Unlock()
-		setCookie(w, s.sessionName, id, int(sessionAge.Seconds()))
-		setCookie(w, s.loginName, "", -1)
-		http.Redirect(w, r, "/", http.StatusSeeOther)
 	default:
 		methodNotAllowed(w, "GET, POST")
 	}
@@ -290,7 +334,16 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request, message strin
 		return
 	}
 	setCookie(w, s.loginName, csrf, 600)
-	s.render(w, "login.html", loginData{CSRF: csrf, Error: message, Theme: currentTheme(r)})
+	local := false
+	if config := requestAccounts(r); config != nil {
+		for _, user := range config.Users {
+			local = local || (!user.Disabled && user.PasswordHash != "")
+		}
+	}
+	s.render(w, "login.html", loginData{
+		CSRF: csrf, Error: message, Theme: currentTheme(r),
+		Accounts: s.accountPath != "", OIDC: s.oidc != nil, Local: local,
+	})
 }
 
 func currentTheme(r *http.Request) string {
@@ -327,9 +380,18 @@ func (s *Server) changeTheme(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := r.PostForm.Get("view")
-	if view != "" && view != "board" {
+	if view != "" && view != "board" && view != "gantt" && view != "calendar" {
 		http.Error(w, "Invalid view", http.StatusBadRequest)
 		return
+	}
+	month := ""
+	if view == "calendar" {
+		date, err := calendarMonth(r.PostForm.Get("month"), time.Now())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		month = date.Format("2006-01")
 	}
 	if theme == "system" {
 		setCookie(w, themeCookie, "", -1)
@@ -339,8 +401,11 @@ func (s *Server) changeTheme(w http.ResponseWriter, r *http.Request) {
 	location := "/"
 	if id != "" {
 		location += "?id=" + url.QueryEscape(id)
-	} else if view == "board" {
-		location += "?view=board"
+	} else if view != "" {
+		location += "?view=" + view
+		if month != "" {
+			location += "&month=" + url.QueryEscape(month)
+		}
 	}
 	http.Redirect(w, r, location, http.StatusSeeOther)
 }
@@ -378,6 +443,17 @@ func (s *Server) currentSession(r *http.Request) (string, session, bool) {
 		delete(s.sessions, cookie.Value)
 		return "", session{}, false
 	}
+	if s.accountPath != "" {
+		config := requestAccounts(r)
+		if config == nil || current.revision != config.Revision {
+			delete(s.sessions, cookie.Value)
+			return "", session{}, false
+		}
+		if _, ok := config.Find(current.userID); !ok {
+			delete(s.sessions, cookie.Value)
+			return "", session{}, false
+		}
+	}
 	return cookie.Value, current, true
 }
 
@@ -413,6 +489,20 @@ func (s *Server) project(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
+	s.projectPage(w, r, r.URL.Query().Get("id"), pageData{
+		CSRF: current.csrf, Theme: currentTheme(r), View: r.URL.Query().Get("view"),
+	}, http.StatusOK)
+}
+
+func (s *Server) projectPage(w http.ResponseWriter, r *http.Request, id string, data pageData, status int) {
+	_, current, ok := s.currentSession(r)
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	data.CanEdit = current.role == "" || current.role == "editor"
+	data.Accounts, data.UserID, data.Role = s.accountPath != "", current.userID, current.role
+	data.Backup = s.backupView()
 	s.contentMu.RLock()
 	defer s.contentMu.RUnlock()
 	project, err := content.LoadProject(s.root)
@@ -421,12 +511,12 @@ func (s *Server) project(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	selected := &project
-	view := r.URL.Query().Get("view")
-	if view != "" && view != "board" {
+	view := data.View
+	if view != "" && view != "board" && view != "gantt" && view != "calendar" {
 		http.NotFound(w, r)
 		return
 	}
-	if id := r.URL.Query().Get("id"); id != "" {
+	if id != "" {
 		if view != "" {
 			http.NotFound(w, r)
 			return
@@ -437,9 +527,33 @@ func (s *Server) project(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	data := pageData{Project: project, Selected: *selected, CSRF: current.csrf, Theme: currentTheme(r), AddOptions: childOptions(selected.Type), View: view}
+	data.Project, data.Selected, data.AddOptions = project, *selected, childOptions(selected.Type)
+	if view == "" {
+		data.Time, err = buildTimeData(project, *selected, current.author(), time.Now())
+		if err != nil {
+			s.internalError(w, "build tracked time", err)
+			return
+		}
+	}
 	if view == "board" {
 		data.Board = buildBoard(project)
+	} else if view == "gantt" {
+		data.Gantt, err = buildGantt(project)
+		if err != nil {
+			s.internalError(w, "build Gantt timeline", err)
+			return
+		}
+	} else if view == "calendar" {
+		month := r.URL.Query().Get("month")
+		if _, err := calendarMonth(month, time.Now()); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		data.Calendar, err = buildCalendar(project, month, time.Now())
+		if err != nil {
+			s.internalError(w, "build calendar", err)
+			return
+		}
 	}
 	for _, child := range selected.Children {
 		if child.Type == "comment" {
@@ -458,7 +572,53 @@ func (s *Server) project(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(data.Comments, func(i, j int) bool {
 		return data.Comments[i].CreatedAt.Before(data.Comments[j].CreatedAt)
 	})
-	s.render(w, "project.html", data)
+	s.renderStatus(w, status, "project.html", data)
+}
+
+func (s *Server) addComment(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	_, current, ok := s.currentSession(r)
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 3*content.MaxDescriptionBytes+(8<<10))
+	if err := r.ParseForm(); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "Comment form is too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "Invalid form", http.StatusBadRequest)
+		}
+		return
+	}
+	if !sameToken(current.csrf, r.PostForm.Get("csrf")) {
+		http.Error(w, "Invalid request", http.StatusForbidden)
+		return
+	}
+	id, body := r.PostForm.Get("id"), r.PostForm.Get("body")
+	s.contentMu.Lock()
+	commentID, err := content.AddComment(s.root, id, current.author(), body)
+	s.contentMu.Unlock()
+	if errors.Is(err, content.ErrItemNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if errors.Is(err, content.ErrInvalidItem) {
+		s.projectPage(w, r, id, pageData{
+			CSRF: current.csrf, Theme: currentTheme(r), CommentBody: body,
+			CommentError: strings.TrimPrefix(err.Error(), content.ErrInvalidItem.Error()+": "),
+		}, http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		s.internalError(w, "save comment", err)
+		return
+	}
+	http.Redirect(w, r, "/?id="+url.QueryEscape(id)+"#"+commentID, http.StatusSeeOther)
 }
 
 func visibleChildren(document content.Document) []content.Document {
@@ -502,6 +662,13 @@ func buildBoard(project content.Document) []boardColumn {
 		}
 	}
 	collect(project, "")
+	if len(groups) > 0 {
+		for _, status := range []string{"open", "in-progress", "done"} {
+			if _, exists := groups[status]; !exists {
+				groups[status] = nil
+			}
+		}
+	}
 	statuses := make([]string, 0, len(groups))
 	for status := range groups {
 		statuses = append(statuses, status)
@@ -532,7 +699,7 @@ func buildBoard(project content.Document) []boardColumn {
 		if status == "" {
 			label = "No status set"
 		}
-		columns = append(columns, boardColumn{Status: label, Tasks: groups[status]})
+		columns = append(columns, boardColumn{Status: label, StatusValue: status, Tasks: groups[status]})
 	}
 	return columns
 }
@@ -697,7 +864,15 @@ func (s *Server) editPlanning(w http.ResponseWriter, r *http.Request) {
 	err = content.UpdatePlanning(s.root, id, data.Revision, data.Input)
 	s.contentMu.Unlock()
 	if errors.Is(err, content.ErrConflict) {
-		data.Error = "This item changed since you opened it. Your changes were not saved. Copy your entries, then reload the latest values."
+		s.contentMu.RLock()
+		latest, revision, readErr := content.ReadPlanning(s.root, id)
+		s.contentMu.RUnlock()
+		if readErr != nil {
+			s.internalError(w, "read latest planning for conflict resolution", readErr)
+			return
+		}
+		data.Latest, data.Revision = &latest, revision
+		data.Error = "This item changed since you opened it. Your draft was not saved. Review the latest values below, merge your changes, then save the reviewed result."
 		data.Conflict = true
 		s.renderStatus(w, http.StatusConflict, "edit-planning.html", data)
 		return
@@ -716,6 +891,71 @@ func (s *Server) editPlanning(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/?id="+url.QueryEscape(id), http.StatusSeeOther)
+}
+
+func (s *Server) moveStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	_, current, ok := s.currentSession(r)
+	if !ok {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form", http.StatusBadRequest)
+		return
+	}
+	if !sameToken(current.csrf, r.PostForm.Get("csrf")) {
+		http.Error(w, "Invalid request", http.StatusForbidden)
+		return
+	}
+	id := r.PostForm.Get("id")
+	status := r.PostForm.Get("status")
+	if status != "" && status != "open" && status != "in-progress" && status != "done" {
+		http.Error(w, "Invalid status", http.StatusBadRequest)
+		return
+	}
+	s.contentMu.Lock()
+	defer s.contentMu.Unlock()
+	item, revision, err := content.ReadPlanning(s.root, id)
+	if errors.Is(err, content.ErrItemNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if errors.Is(err, content.ErrConflict) {
+		http.Error(w, "The task changed while it was being read. Reload the board and try again.", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		s.internalError(w, "read item for status move", err)
+		return
+	}
+	if item.Type != "task" {
+		http.Error(w, "Only tasks can be moved on the board", http.StatusBadRequest)
+		return
+	}
+	if r.PostForm.Get("revision") == "" || r.PostForm.Get("revision") != revision {
+		http.Error(w, "The task changed since the board was loaded. Reload the board and try again.", http.StatusConflict)
+		return
+	}
+	fields := content.PlanningFields{
+		Status: status, Priority: item.Priority, Severity: item.Severity,
+		PlannedStart: item.PlannedStart, PlannedFinish: item.PlannedFinish,
+	}
+	if err := content.UpdatePlanning(s.root, id, revision, fields); errors.Is(err, content.ErrConflict) {
+		http.Error(w, "The task changed since the board was loaded. Reload the board and try again.", http.StatusConflict)
+	} else if errors.Is(err, content.ErrInvalidItem) {
+		http.Error(w, "Invalid status", http.StatusBadRequest)
+	} else if errors.Is(err, content.ErrItemNotFound) {
+		http.NotFound(w, r)
+	} else if err != nil {
+		s.internalError(w, "move task status", err)
+	} else {
+		http.Redirect(w, r, "/?view=board", http.StatusSeeOther)
+	}
 }
 
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {

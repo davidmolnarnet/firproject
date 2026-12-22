@@ -1,0 +1,43 @@
+{{define "edit-text.html"}}
+<!doctype html>
+<html lang="en"{{if ne .Theme "system"}} data-theme="{{.Theme}}"{{end}}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Edit item · Fir Project</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/"><span class="brand-mark">{{template "icon" "project"}}</span><span>fir<span class="brand-light">project</span></span></a><span class="preview-badge">LOCAL PREVIEW</span></header>
+  <main class="form-page">
+    <a class="back-link" href="/?id={{.Item.ID}}">← Back to {{.Item.Title}}</a>
+    <section class="form-card">
+      <p class="eyebrow">{{.Item.Type}}</p>
+      <h1>Edit item</h1>
+      {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+      {{if .Latest}}<section aria-label="Latest saved item">
+        <h2>Latest saved values</h2>
+        <p class="field-help">Your unsaved draft remains in the editable fields below. Compare both versions before saving.</p>
+        <h3>Title</h3><pre>{{.Latest.Title}}</pre>
+        <h3>Description</h3><pre>{{.Latest.Description}}</pre>
+      </section>{{end}}
+      <form class="item-form" method="post" action="/edit-text">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="id" value="{{.Item.ID}}">
+        <input type="hidden" name="revision" value="{{.Revision}}">
+        <label for="title">Title</label>
+        <input id="title" name="title" value="{{.Title}}" maxlength="200" required autofocus>
+        <label for="description">Description <span>Optional · Markdown</span></label>
+        <textarea id="description" name="description" rows="10">{{.Description}}</textarea>
+        <p class="field-help">Maximum 64 KiB of UTF-8 text. Planning fields, deadlines, and event times are not changed.</p>
+        <div class="form-actions">
+          <button type="submit">{{if .Conflict}}Save reviewed changes{{else}}Save changes{{end}}</button>
+          {{if .Conflict}}<a href="/edit-text?id={{.Item.ID}}">Discard draft and reload latest values</a>{{end}}
+          <a href="/?id={{.Item.ID}}">Cancel</a>
+        </div>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
+{{end}}

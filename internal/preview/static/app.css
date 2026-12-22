@@ -43,7 +43,8 @@ button,input,select,textarea{font:inherit}
 .brand-mark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#1f6043;color:#fff}
 .brand-mark .icon{width:24px;height:24px}
 .topbar{min-height:66px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 28px;border-bottom:1px solid var(--border);background:var(--panel)}
-.top-actions{display:flex;align-items:center;gap:16px}
+.top-actions{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.account-label{max-width:180px;overflow-wrap:anywhere;font-size:12px;color:var(--quiet)}
 .preview-badge,.readonly-badge{font-size:10px;font-weight:750;letter-spacing:.08em;color:var(--quiet);background:var(--badge);border-radius:20px;padding:7px 10px;white-space:nowrap}
 .sign-out,.theme-form button{border:0;background:transparent;color:var(--quiet);cursor:pointer;font-size:13px;font-weight:600}
 .sign-out:hover,.theme-form button:hover{color:var(--hover-text)}
@@ -88,8 +89,8 @@ button,input,select,textarea{font:inherit}
 .breadcrumbs{height:60px;display:flex;align-items:center;gap:12px;padding:0 48px;border-bottom:1px solid var(--border);background:var(--panel);color:var(--muted);font-size:12px;text-transform:capitalize}
 .breadcrumbs a{color:var(--quiet)}
 .content{max-width:1050px;margin:0 auto;padding:42px 48px 80px}
-.item-heading{display:flex;gap:16px;align-items:center;margin-bottom:28px}
-.heading-copy{min-width:0;flex:1}
+.item-heading{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-bottom:28px}
+.heading-copy{min-width:0;flex:1 1 200px}
 .heading-copy h1{overflow-wrap:anywhere}
 .edit-link{padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel);color:var(--link);font-size:12px;font-weight:700;white-space:nowrap}
 .edit-link:hover{background:var(--hover)}
@@ -106,7 +107,7 @@ h2 span{margin-left:7px;font-size:10px;font-weight:600;color:var(--muted)}
 .properties strong{font-weight:600;color:var(--link)}
 .properties .field-value{text-transform:capitalize}
 .status{background:var(--badge);border-radius:12px;padding:3px 8px}
-.description,.children,.comments,.attachments{margin-top:34px}
+.description,.children,.comments,.attachments,.time-tracking{margin-top:34px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.75 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--link);background:var(--panel);border:1px solid var(--border);border-radius:11px;padding:20px;margin:0;min-height:80px}
 .muted{color:var(--muted);line-height:1.6;font-size:14px}
 .section-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
@@ -139,8 +140,31 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.75 ui-monospace,SFMo
 .board-card-title{display:flex;align-items:flex-start;gap:8px;font-size:13px;font-weight:700;overflow-wrap:anywhere}
 .board-card-title .icon{color:var(--task-fg)}
 .board-card-meta{display:block;margin:10px 0 0 26px;color:var(--muted);font-size:11px}
+.board-card{cursor:grab}
+.board-card.is-dragging{opacity:.55}
+.board-status-form{display:flex;align-items:center;gap:8px;margin-top:12px;border-top:1px solid var(--border);padding-top:10px}
+.board-status-form label{color:var(--muted);font-size:11px;font-weight:700}
+.board-status-form select{flex:1;min-width:0;border:1px solid var(--input);border-radius:7px;padding:6px;background:var(--panel);color:var(--text);font-size:12px}
+.board-status-form button{border:1px solid var(--input);border-radius:7px;padding:6px;background:var(--panel);color:var(--text);font-size:12px;cursor:pointer}
 .empty-card{padding:24px;background:var(--panel);border:1px solid var(--border);border-radius:11px}
 .empty-card .muted{margin-bottom:0}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.gantt-content{max-width:none}
+.gantt-scroll{position:relative;max-width:100%;overflow:auto;margin-top:22px;border:1px solid var(--border);border-radius:11px;background:var(--panel)}
+.gantt-table{border-collapse:collapse;width:100%;min-width:1220px;font-size:12px}
+.gantt-table caption{text-align:left;padding:14px;color:var(--muted)}
+.gantt-table th,.gantt-table td{padding:10px 14px;text-align:left;border-top:1px solid var(--border);vertical-align:middle}
+.gantt-table thead{background:var(--sidebar);color:var(--link)}
+.gantt-table tbody tr:hover{background:var(--hover)}
+.gantt-table th:first-child{min-width:260px;max-width:340px}
+.gantt-table td:nth-child(2),.gantt-table td:nth-child(3){white-space:nowrap;color:var(--muted)}
+.gantt-item{display:flex;align-items:center;gap:10px;color:var(--link);overflow-wrap:anywhere}
+.gantt-item small{display:block;color:var(--muted);font-size:10px;font-weight:400;margin-top:5px}
+.gantt-axis,.gantt-bar{display:block;width:720px}
+.gantt-axis{height:32px;fill:var(--muted);font-size:11px}
+.gantt-bar{height:36px;background:transparent;fill:currentColor}
+.gantt-track{stroke:var(--border);stroke-width:1}
+.gantt-unscheduled{color:var(--muted);font-size:11px;padding-left:20px}
 .login-page{min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--page)}
 .login-card{width:min(100%,420px);padding:40px;background:var(--panel);border:1px solid var(--border);border-radius:18px;box-shadow:var(--shadow)}
 .login-card .brand{margin-bottom:42px}
@@ -148,6 +172,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.75 ui-monospace,SFMo
 .login-card form{margin-top:28px}
 .login-card label{display:block;color:var(--link);font-size:12px;font-weight:700;margin-bottom:8px}
 .login-card input{width:100%;height:44px;border:1px solid var(--input);border-radius:8px;padding:0 12px;background:var(--panel);color:var(--text)}
+.login-card input+label{margin-top:16px}
 .login-card button{width:100%;height:44px;margin-top:15px;border:0;border-radius:8px;background:#286b46;color:#fff;font-size:13px;font-weight:700;cursor:pointer}
 .login-card button:hover{background:#205a3a}
 .login-card button span{margin-left:6px}
@@ -169,6 +194,44 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.75 ui-monospace,SFMo
 .form-actions button{border:0;border-radius:8px;background:#286b46;color:#fff;padding:11px 16px;font-weight:700;font-size:13px;cursor:pointer}
 .form-actions button:hover{background:#205a3a}
 .form-actions a{font-size:13px;color:var(--quiet)}
+.form-actions{flex-wrap:wrap}
+.conflict-values{display:grid;grid-template-columns:1fr 2fr;gap:8px;font-size:13px}
+.conflict-values dd{margin:0;overflow-wrap:anywhere}
+.backup-notice{padding:12px 20px;background:var(--badge);border-bottom:1px solid var(--border);font-size:12px;line-height:1.6}
+.backup-notice span{display:block;color:var(--muted)}
+.running-timer,.time-entry{padding:14px;border:1px solid var(--border);border-radius:8px;background:var(--panel);margin:12px 0;font-size:12px;overflow-wrap:anywhere}
+.running-timer a{text-decoration:underline}
+.running-timer strong{display:inline-block;font-variant-numeric:tabular-nums;margin-left:8px}
+.running-timer button,.timer-start button{cursor:pointer}
+.time-entry p{margin:8px 0 0}
+.time-entry span{color:var(--muted)}
+.manual-time{margin-top:18px;padding:14px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
+.manual-time>summary{cursor:pointer;font-size:13px;font-weight:650}
+.calendar-content{max-width:none}
+.calendar-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:24px 0}
+.calendar-controls h2{margin:0}
+.calendar-controls form{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}
+.calendar-controls input{border:1px solid var(--input);border-radius:7px;padding:7px;background:var(--panel);color:var(--text)}
+.calendar-controls button{cursor:pointer;font:inherit}
+.calendar-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px}
+.calendar-legend>span{padding:7px 10px;border-radius:7px}
+.calendar-scroll{position:relative;max-width:100%;overflow-x:auto;border:1px solid var(--border);border-radius:10px;background:var(--panel)}
+.calendar-table{width:100%;min-width:1000px;table-layout:fixed;border-collapse:collapse;font-size:12px}
+.calendar-table caption{text-align:left;padding:14px;color:var(--muted)}
+.calendar-table th{padding:12px 6px;background:var(--subtle)}
+.calendar-table td{height:110px;vertical-align:top;padding:6px;border:1px solid var(--border)}
+.calendar-table time{display:block;font-weight:700;margin:3px}
+.calendar-today{background:var(--hover)}
+.calendar-today>time{color:var(--hover-text)}
+.calendar-entry{display:block;margin-top:6px;padding:7px;border-radius:6px;overflow-wrap:anywhere}
+.calendar-entry:hover{outline:1px solid currentColor}
+.calendar-entry strong,.calendar-entry span,.calendar-entry small{display:block}
+.calendar-entry span{font-size:10px;margin-top:4px}
+.calendar-entry small{font-size:9px;margin-top:4px}
+.calendar-planned{background:var(--task-bg);color:var(--task-fg)}
+.calendar-deadline{background:var(--epic-bg);color:var(--epic-fg)}
+.calendar-milestone{background:var(--project-bg);color:var(--project-fg)}
+.calendar-event{background:var(--event-bg);color:var(--event-fg)}
 @media(max-width:700px){
   .topbar{padding:10px 16px;flex-wrap:wrap}
   .top-actions{gap:8px}

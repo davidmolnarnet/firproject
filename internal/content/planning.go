@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -67,7 +69,7 @@ func ReadPlanning(projectRoot, id string) (Document, string, error) {
 
 // UpdatePlanning changes only the planning fields, rejecting stale revisions.
 // External writers must not modify the project concurrently with this operation.
-func UpdatePlanning(projectRoot, id, expected string, fields PlanningFields) (err error) {
+func UpdatePlanning(projectRoot, id, expected string, fields PlanningFields) error {
 	item, current, err := ReadPlanning(projectRoot, id)
 	if err != nil {
 		return err
@@ -84,6 +86,35 @@ func UpdatePlanning(projectRoot, id, expected string, fields PlanningFields) (er
 	if err := validateFields(meta); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidItem, err)
 	}
+	return updateDocument(projectRoot, item, expected, meta, item.Description, []documentField{
+		{"status", fields.Status}, {"priority", fields.Priority}, {"severity", fields.Severity},
+		{"planned_start", fields.PlannedStart}, {"planned_finish", fields.PlannedFinish},
+	})
+}
+
+// UpdateText changes a work item's title and body, rejecting stale revisions.
+// External writers must not modify the project concurrently with this operation.
+func UpdateText(projectRoot, id, expected, title, description string) error {
+	item, current, err := ReadPlanning(projectRoot, id)
+	if err != nil {
+		return err
+	}
+	if expected == "" || expected != current {
+		return ErrConflict
+	}
+	if err := validateNewText(title, description); err != nil {
+		return err
+	}
+	meta := item.Metadata
+	meta.Title = strings.TrimSpace(title)
+	return updateDocument(projectRoot, item, expected, meta, description, []documentField{{"title", meta.Title}})
+}
+
+type documentField struct {
+	key, value string
+}
+
+func updateDocument(projectRoot string, item Document, expected string, meta Metadata, body string, updates []documentField) (err error) {
 	path := filepath.Join(item.Directory, kinds[item.Type].document)
 	original, err := readDocument(path)
 	if err != nil {
@@ -92,7 +123,7 @@ func UpdatePlanning(projectRoot, id, expected string, fields PlanningFields) (er
 	if revision(original) != expected {
 		return ErrConflict
 	}
-	header, body, err := splitDocument(original)
+	header, _, err := splitDocument(original)
 	if err != nil {
 		return err
 	}
@@ -104,10 +135,6 @@ func UpdatePlanning(projectRoot, id, expected string, fields PlanningFields) (er
 		return fmt.Errorf("metadata is not a mapping")
 	}
 	mapping := node.Content[0]
-	updates := []struct{ key, value string }{
-		{"status", fields.Status}, {"priority", fields.Priority}, {"severity", fields.Severity},
-		{"planned_start", fields.PlannedStart}, {"planned_finish", fields.PlannedFinish},
-	}
 	for _, update := range updates {
 		var value *yaml.Node
 		for i := 0; i < len(mapping.Content); i += 2 {
@@ -136,13 +163,13 @@ func UpdatePlanning(projectRoot, id, expected string, fields PlanningFields) (er
 		return fmt.Errorf("finish metadata: %w", err)
 	}
 	out.WriteString("---\n")
-	out.Write(body)
+	out.WriteString(body)
 	updated := out.Bytes()
 	if len(updated) > maxDocumentSize {
 		return fmt.Errorf("%w: document is too large", ErrInvalidItem)
 	}
 	check, description, err := parseDocument(updated)
-	if err != nil || !reflect.DeepEqual(check, meta) || description != item.Description {
+	if err != nil || !reflect.DeepEqual(check, meta) || description != body {
 		return fmt.Errorf("metadata cannot be updated without altering other content")
 	}
 	relative, err := filepath.Rel(projectRoot, item.Directory)
@@ -160,6 +187,10 @@ func UpdatePlanning(projectRoot, id, expected string, fields PlanningFields) (er
 	}
 	defer dir.Close()
 	filename := kinds[item.Type].document
+	return replaceDocument(dir, filename, expected, updated)
+}
+
+func replaceDocument(dir *os.Root, filename, expected string, updated []byte) (err error) {
 	info, err := dir.Lstat(filename)
 	if err != nil {
 		return fmt.Errorf("inspect item document: %w", err)
@@ -191,9 +222,14 @@ func UpdatePlanning(projectRoot, id, expected string, fields PlanningFields) (er
 	if err := dir.Chmod(stage, info.Mode().Perm()); err != nil {
 		return fmt.Errorf("preserve document permissions: %w", err)
 	}
-	latest, err := readDocument(path)
+	original, err := dir.Open(filename)
 	if err != nil {
-		return err
+		return fmt.Errorf("reopen original document: %w", err)
+	}
+	latest, readErr := io.ReadAll(io.LimitReader(original, maxDocumentSize+1))
+	closeErr = original.Close()
+	if readErr != nil || closeErr != nil {
+		return fmt.Errorf("recheck original document: %w", errors.Join(readErr, closeErr))
 	}
 	if revision(latest) != expected {
 		return ErrConflict

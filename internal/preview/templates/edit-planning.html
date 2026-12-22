@@ -15,13 +15,25 @@
       <p class="eyebrow">{{.Item.Type}} · {{.Item.Title}}</p>
       <h1>Edit planning</h1>
       {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+      {{if .Latest}}<section aria-label="Latest saved planning">
+        <h2>Latest saved values</h2>
+        <dl class="conflict-values">
+          <dt>Status</dt><dd>{{statusLabel .Latest.Status}}</dd>
+          <dt>Priority</dt><dd>{{if .Latest.Priority}}{{.Latest.Priority}}{{else}}Not set{{end}}</dd>
+          <dt>Severity</dt><dd>{{if .Latest.Severity}}{{.Latest.Severity}}{{else}}Not set{{end}}</dd>
+          <dt>Start date</dt><dd>{{if .Latest.PlannedStart}}{{.Latest.PlannedStart}}{{else}}Not set{{end}}</dd>
+          <dt>Finish date</dt><dd>{{if .Latest.PlannedFinish}}{{.Latest.PlannedFinish}}{{else}}Not set{{end}}</dd>
+        </dl>
+        <p class="field-help">Your unsaved draft remains below. Merge it with these values before saving.</p>
+      </section>{{end}}
       <form class="item-form" method="post" action="/edit-planning">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <input type="hidden" name="id" value="{{.Item.ID}}">
         <input type="hidden" name="revision" value="{{.Revision}}">
         {{template "planning-fields" .Input}}
         <div class="form-actions">
-          {{if .Conflict}}<a href="/edit-planning?id={{.Item.ID}}">Reload latest values</a>{{else}}<button type="submit">Save changes</button>{{end}}
+          <button type="submit">{{if .Conflict}}Save reviewed changes{{else}}Save changes{{end}}</button>
+          {{if .Conflict}}<a href="/edit-planning?id={{.Item.ID}}">Discard draft and reload latest values</a>{{end}}
           <a href="/?id={{.Item.ID}}">Cancel</a>
         </div>
       </form>

@@ -39,9 +39,11 @@ type Metadata struct {
 // Document is a validated project object and its direct children.
 type Document struct {
 	Metadata
-	Description string     `json:"description"`
-	Children    []Document `json:"children,omitempty"`
-	Directory   string     `json:"-"`
+	Description string      `json:"description"`
+	Children    []Document  `json:"children,omitempty"`
+	Directory   string      `json:"-"`
+	Revision    string      `json:"-"`
+	TimeEntries []TimeEntry `json:"time_entries,omitempty"`
 }
 
 type objectKind struct {
@@ -76,7 +78,14 @@ func LoadProject(root string) (Document, error) {
 	if !info.IsDir() {
 		return Document{}, fmt.Errorf("%s: project must be a directory, not a symlink or file", root)
 	}
-	return validateObject(root, "project", false, make(map[string]string))
+	project, err := validateObject(root, "project", false, make(map[string]string))
+	if err != nil {
+		return Document{}, err
+	}
+	if err := validateActiveTimers(project); err != nil {
+		return Document{}, err
+	}
+	return project, nil
 }
 
 func validateObject(path, kind string, checkDirectoryID bool, seen map[string]string) (Document, error) {
@@ -122,7 +131,7 @@ func validateObject(path, kind string, checkDirectoryID bool, seen map[string]st
 	}
 	seen[meta.ID] = path
 
-	document := Document{Metadata: meta, Description: description, Directory: path}
+	document := Document{Metadata: meta, Description: description, Directory: path, Revision: revision(data)}
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		return Document{}, fmt.Errorf("%s: %w", path, err)
@@ -130,6 +139,13 @@ func validateObject(path, kind string, checkDirectoryID bool, seen map[string]st
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == spec.document || (kind == "attachment" && name == "data") {
+			continue
+		}
+		if name == "time" && kind != "comment" && kind != "attachment" && entry.IsDir() {
+			document.TimeEntries, err = readTimeEntries(filepath.Join(path, name), seen)
+			if err != nil {
+				return Document{}, err
+			}
 			continue
 		}
 		childKind, ok := spec.children[name]

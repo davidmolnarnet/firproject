@@ -65,11 +65,39 @@ func TestShowReportsOutputFailure(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "project.md"), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
+
 	var stderr bytes.Buffer
 	if code := run([]string{"show", root}, failingWriter{}, &stderr); code != 1 {
 		t.Fatalf("got exit %d, want 1", code)
 	}
 	if !strings.Contains(stderr.String(), "output failed") {
 		t.Fatalf("missing output error: %s", stderr.String())
+	}
+}
+
+func TestBackupInitRequiresNewDedicatedDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "backup")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"backup-init", path}, &stdout, &stderr); code != 0 {
+		t.Fatalf("backup init failed: %s", stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if code := run([]string{"backup-init", path}, &stdout, &stderr); code != 1 || stdout.Len() != 0 {
+		t.Fatal("existing directory was adopted or failure reported as success")
+	}
+}
+
+func TestServeRejectsInvalidOptions(t *testing.T) {
+	for _, args := range [][]string{
+		{"serve"}, {"serve", "--port", "-1", "."}, {"serve", "--port", "65536", "."},
+		{"serve", "--unknown", "."}, {"generate-password", "unexpected"}, {"backup-init"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 {
+			t.Fatalf("invalid options %v: exit %d, stdout %q", args, code, stdout.String())
+		}
 	}
 }

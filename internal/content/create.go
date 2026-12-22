@@ -76,7 +76,9 @@ func encodeDocument(meta Metadata, description string) ([]byte, error) {
 		Start         string `yaml:"start,omitempty"`
 		Due           string `yaml:"due,omitempty"`
 		End           string `yaml:"end,omitempty"`
-	}{meta.Type, meta.ID, meta.Title, meta.Status, meta.Priority, meta.Severity, meta.PlannedStart, meta.PlannedFinish, meta.Start, meta.Due, meta.End})
+		Author        string `yaml:"author,omitempty"`
+		Created       string `yaml:"created,omitempty"`
+	}{meta.Type, meta.ID, meta.Title, meta.Status, meta.Priority, meta.Severity, meta.PlannedStart, meta.PlannedFinish, meta.Start, meta.Due, meta.End, meta.Author, meta.Created})
 	if err != nil {
 		return nil, fmt.Errorf("encode metadata: %w", err)
 	}

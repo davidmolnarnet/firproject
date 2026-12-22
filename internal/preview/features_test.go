@@ -15,6 +15,49 @@ import (
 	"github.com/davidmolnarnet/firproject/internal/content"
 )
 
+func TestMoveTaskStatusFromBoard(t *testing.T) {
+	web, _, client, root, _ := testServer(t)
+	signIn(t, client, web.URL)
+	_, page := request(t, client, http.MethodGet, web.URL+"/?view=board", nil)
+	csrf := getCSRF(t, page)
+	versionMatch := regexp.MustCompile(`name="revision" value="([^"]+)"`).FindStringSubmatch(page)
+	if len(versionMatch) != 2 {
+		t.Fatal("board is missing task revision")
+	}
+	version := versionMatch[1]
+
+	response, _ := request(t, client, http.MethodPost, web.URL+"/move-status", url.Values{
+		"csrf": {"wrong"}, "id": {"first"}, "status": {"done"},
+	})
+	if response.StatusCode != http.StatusForbidden {
+		t.Fatalf("move without CSRF: %d", response.StatusCode)
+	}
+	response, _ = request(t, client, http.MethodPost, web.URL+"/move-status", url.Values{
+		"csrf": {csrf}, "id": {"first"}, "status": {"invented"},
+	})
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid status accepted: %d", response.StatusCode)
+	}
+	response, _ = request(t, client, http.MethodPost, web.URL+"/move-status", url.Values{
+		"csrf": {csrf}, "id": {"first"}, "status": {"done"}, "revision": {version},
+	})
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/?view=board" {
+		t.Fatalf("status move failed: %d %q", response.StatusCode, response.Header.Get("Location"))
+	}
+	project, err := content.LoadProject(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := findDocument(&project, "first")
+	if item.Status != "done" {
+		t.Fatalf("task status not updated: %q", item.Status)
+	}
+	_, page = request(t, client, http.MethodGet, web.URL+"/?view=board", nil)
+	if !strings.Contains(page, `data-status="done"`) || !strings.Contains(page, `>Done <span>`) {
+		t.Fatalf("board did not show moved task: %s", page)
+	}
+}
+
 func TestThemePreferenceAndCSRF(t *testing.T) {
 	web, _, client, _, _ := testServer(t)
 	signIn(t, client, web.URL)
@@ -67,9 +110,18 @@ func TestEditPlanningAndConflict(t *testing.T) {
 	}
 	values.Set("priority", "low")
 	response, page = request(t, client, http.MethodPost, web.URL+"/edit-planning", values)
-	if response.StatusCode != http.StatusConflict || !strings.Contains(page, "Your changes were not saved") ||
+	if response.StatusCode != http.StatusConflict || !strings.Contains(page, "Your draft was not saved") ||
 		!strings.Contains(page, `<option value="low" selected>`) {
 		t.Fatalf("stale form not preserved: %d %s", response.StatusCode, page)
+	}
+	reviewed := regexp.MustCompile(`name="revision" value="([^"]+)"`).FindStringSubmatch(page)
+	if len(reviewed) != 2 || !strings.Contains(page, "<dd>urgent</dd>") || !strings.Contains(page, "Save reviewed changes") {
+		t.Fatal("latest planning was not available for in-app conflict resolution")
+	}
+	values.Set("revision", reviewed[1])
+	response, _ = request(t, client, http.MethodPost, web.URL+"/edit-planning", values)
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatal("reviewed planning could not be saved")
 	}
 	_, page = request(t, client, http.MethodGet, web.URL+"/?view=board", nil)
 	if !strings.Contains(page, "Done") || !strings.Contains(page, "First task") {
@@ -208,7 +260,7 @@ func TestCommentsAreDisplayedOnTheirOwner(t *testing.T) {
 	}
 	signIn(t, client, web.URL)
 	response, page := request(t, client, http.MethodGet, web.URL+"/?id=first", nil)
-	if response.StatusCode != http.StatusOK || !strings.Contains(page, `<article class="comment">`) ||
+	if response.StatusCode != http.StatusOK || !strings.Contains(page, `<article class="comment" id="note">`) ||
 		!strings.Contains(page, "alice") || !strings.Contains(page, "&lt;script&gt;comment&lt;/script&gt;") {
 		t.Fatalf("comment missing or unescaped: %d %s", response.StatusCode, page)
 	}

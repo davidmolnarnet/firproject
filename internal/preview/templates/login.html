@@ -12,14 +12,26 @@
     <div class="brand"><span class="brand-mark">{{template "icon" "project"}}</span><span>fir<span class="brand-light">project</span></span></div>
     <p class="eyebrow">LOCAL PREVIEW</p>
     <h1>Welcome to Fir Project</h1>
-    <p class="muted">Enter the temporary access code shown in your terminal.</p>
+    <p class="muted">{{if .Accounts}}Sign in with an account provided by the project operator.{{else}}Enter the temporary access code shown in your terminal.{{end}}</p>
     {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
-    <form method="post" action="/login">
+    {{if or (not .Accounts) .Local}}<form method="post" action="/login">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
+      {{if .Accounts}}
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" maxlength="64" required autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" maxlength="72" required>
+      {{else}}
       <label for="code">Access code</label>
       <input id="code" name="code" type="password" autocomplete="off" required autofocus>
+      {{end}}
       <button type="submit">Sign in <span aria-hidden="true">→</span></button>
-    </form>
+    </form>{{end}}
+    {{if .OIDC}}<form method="post" action="/oidc/login">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit">Sign in with OpenID Connect</button>
+    </form>{{end}}
+    {{if and .Accounts (not .Local) (not .OIDC)}}<p class="error" role="alert">No sign-in method is available. Contact the project operator.</p>{{end}}
     <p class="footnote">This preview is available only on this computer.</p>
   </main>
 </body>
