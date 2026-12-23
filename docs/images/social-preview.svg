@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title description">
+  <title id="title">FirProject - Projects that branch with you.</title>
+  <desc id="description">Self-hosted project management with open source, Git backups, readable files, and a security-first approach. An illustrated project branches into tasks and a subtask. Early preview, not production-ready.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#102c22"/>
+      <stop offset="1" stop-color="#091a14"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#3b9166" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#3b9166" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#244a37"/>
+      <stop offset="1" stop-color="#173526"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="640" fill="url(#background)"/>
+  <ellipse cx="1100" cy="170" rx="480" ry="410" fill="url(#glow)"/>
+  <g fill="none" stroke="#77bd94" stroke-opacity=".06">
+    <circle cx="1130" cy="130" r="290"/>
+    <circle cx="1130" cy="130" r="370"/>
+    <circle cx="1130" cy="130" r="450"/>
+  </g>
+  <g transform="translate(96 116) scale(1.82)">
+    <rect width="34" height="34" rx="10" fill="#1f6043"/>
+    <g transform="translate(5 5)" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3 4 12h3l-2 4h4l-1 4h8l-1-4h4l-2-4h3z"/>
+      <path d="M12 20v2"/>
+    </g>
+  </g>
+  <g font-family="DejaVu Sans, sans-serif">
+    <text x="179" y="165" fill="#f2f8f3" font-size="54" font-weight="700" letter-spacing="-2">FirProject</text>
+    <text x="96" y="254" fill="#f2f8f3" font-size="47" font-weight="700" letter-spacing="-1.7">Projects that</text>
+    <text x="96" y="314" fill="#9cdeb2" font-size="47" font-weight="700" letter-spacing="-1.7">branch with you.</text>
+    <text x="98" y="363" fill="#b9cfc1" font-size="23">Self-hosted project management.</text>
+    <g fill="#153b2a" stroke="#3b674f">
+      <rect x="96" y="401" width="132" height="36" rx="18"/>
+      <rect x="238" y="401" width="135" height="36" rx="18"/>
+      <rect x="383" y="401" width="150" height="36" rx="18"/>
+      <rect x="543" y="401" width="144" height="36" rx="18"/>
+    </g>
+    <g fill="#d2e8d9" font-size="15" text-anchor="middle">
+      <text x="162" y="424">Open source</text>
+      <text x="305.5" y="424">Git backups</text>
+      <text x="458" y="424">Readable files</text>
+      <text x="615" y="424">Security-first</text>
+    </g>
+    <g fill="none" stroke="#619e78" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M864 190v199q0 16 16 16h14"/>
+      <path d="M864 259h30"/>
+      <path d="M914 286v28q0 16 16 16h12"/>
+    </g>
+    <rect x="844" y="128" width="336" height="62" rx="14" fill="url(#card)" stroke="#4b8561"/>
+    <g transform="translate(864 146)" fill="none" stroke="#a8e6ba" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3 4 12h3l-2 4h4l-1 4h8l-1-4h4l-2-4h3z"/>
+      <path d="M12 20v2"/>
+    </g>
+    <text x="904" y="168" fill="#edf8ef" font-size="21" font-weight="700">Project</text>
+    <rect x="894" y="232" width="286" height="54" rx="12" fill="#173728" stroke="#375d46"/>
+    <circle cx="918" cy="259" r="8" fill="none" stroke="#91cea5" stroke-width="1.6"/>
+    <path d="m914 259 3 3 5-6" fill="none" stroke="#91cea5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="942" y="266" fill="#dfefe3" font-size="19">Task</text>
+    <rect x="942" y="306" width="238" height="48" rx="11" fill="#132f22" stroke="#31523e"/>
+    <circle cx="964" cy="330" r="6" fill="none" stroke="#84ae93" stroke-width="1.5"/>
+    <text x="985" y="336" fill="#b9d1c1" font-size="17">Subtask</text>
+    <rect x="894" y="378" width="286" height="54" rx="12" fill="#173728" stroke="#375d46"/>
+    <circle cx="918" cy="405" r="8" fill="none" stroke="#91cea5" stroke-width="1.6"/>
+    <text x="942" y="412" fill="#dfefe3" font-size="19">Task</text>
+    <path d="M96 487h1084" stroke="#658b73" stroke-opacity=".32"/>
+    <text x="96" y="536" fill="#9bbba7" font-size="17">github.com/davidmolnarnet/firproject</text>
+    <text x="1180" y="535" fill="#b2c7ba" font-size="12" letter-spacing="1" text-anchor="end">EARLY PREVIEW / NOT PRODUCTION-READY</text>
+  </g>
+</svg>
