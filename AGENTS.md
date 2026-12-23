@@ -99,39 +99,68 @@
 
 ## Remaining work
 
-- Remove Task List as a separate item type, retaining tasks and recursive
-  subtasks. Design migration of existing lists without losing their content.
-- Refine the UX with in-place editors, color-distinguished fields, and helpful
-  icons. Explore alternatives to the sidebar tree, preferring three clear panes.
-- Add project-scoped workspaces with Overview, Board, Gantt, and Calendar views,
-  plus UI-based creation of new projects.
-- Agree on roles and personas, their responsibilities, and permissions for
-  application-wide and project-specific settings.
-- Add role-aware settings menus, including project settings, and move all
-  important post-installation application configuration into the authorized UI
-  instead of CLI commands or manual configuration-file edits. Base access on the
-  agreed permission matrix, with server-side authorization.
-- Add operator-friendly account administration, password recovery and deliberate
-  TLS/proxy configuration; harden and review authentication before network access.
-- Extend editing to other existing fields and enforce a single authoritative
-  server per project. External editing while serving remains unsupported.
-- Add comment editing and deletion on each item, and complete attachment
-  management with appropriate security controls.
-- Add interactive Gantt scheduling and dependencies. Keep planned dates separate
-  from deadlines and event times; preserve nested subtasks and existing task-list
-  content until the planned migration is available.
-- Add a Google Calendar connector; consider
-  discussions without separating item comments from their owners.
-- Add browser-based backup administration and recovery; extend operational
-  validation without weakening repository isolation or credential handling.
-- Establish a deployment pipeline.
-- Create versioned releases.
-- Generate release notes for every release.
-- Add Docker deployment, including building container images and publishing
-  them to Docker Hub.
-- Add operational documentation and production hardening. Releases and container
-  images must retain the experimental, local-only, and non-production warnings
-  while those limitations remain.
+Keep this checklist's scope and order synchronized with
+[the README roadmap](README.md#planned-features). Follow the intended development
+order: decisions and foundations, UI and features, then deployment and releases.
+Security-first applies to every item, not only the hardening steps.
+
+- [ ] Agree on roles and personas, their responsibilities, and the permission
+  matrix for application-wide and project-specific actions and settings.
+- [ ] Define the deployment threat model and obtain an independent review to
+  guide authentication, trust boundaries, and network protections.
+- [ ] Remove Task List as a separate item type; keep tasks and recursively nested
+  subtasks, with a safe migration that preserves existing task-list content.
+- [ ] Enforce a single authoritative server per project. External editing while
+  serving remains unsupported.
+- [ ] Design a clear three-pane layout and explore navigation alternatives to
+  the sidebar tree before implementing the redesigned workspace.
+- [ ] Organize workspaces around individual projects, each with its own Overview,
+  Board, Gantt, and Calendar views.
+- [ ] Allow creating new projects from the UI, with role-based authorization
+  and safe filesystem isolation.
+- [ ] Refine the UI toward state-of-the-art, intuitive UX with in-place editors,
+  color-distinguished fields, helpful icons, and accessible labels.
+- [ ] Extend conflict-aware editing to other existing fields, including
+  participants, task deadlines, and event timestamps.
+- [ ] Add discoverable, role-aware application and project settings menus,
+  enforcing the agreed permissions on the server as well as in the UI.
+- [ ] Add operator-friendly account provisioning, administration, and password
+  recovery through the UI.
+- [ ] Broaden authentication provider support after discussing and agreeing on
+  provider types, protocols, requirements, and priorities. Do not select or
+  implement additional integrations before that discussion.
+- [ ] Add user-managed TOTP and security-key (WebAuthn/FIDO2) second factors
+  through the UI, with secure enrollment, revocation/replacement, and account
+  recovery for lost authenticators.
+- [ ] Add browser-based project Git backup configuration, administration, and recovery
+  without weakening repository isolation or credential handling.
+- [ ] Add UI-based system backup and restore, distinct from project Git backups,
+  with role-based authorization and safeguards against accidental data loss.
+- [ ] Move all important post-installation application configuration into the
+  authorized UI instead of CLI commands or manual configuration-file edits.
+- [ ] Add comment editing and deletion on each owning item, and complete
+  attachment management with appropriate security controls.
+- [ ] Add interactive Gantt scheduling and task dependencies, preserving nested
+  subtasks and keeping planned dates separate from deadlines and event times.
+- [ ] Add a Google Calendar connector.
+- [ ] Evaluate discussions without separating item comments from their owners.
+- [ ] Implement and validate deliberate TLS/reverse-proxy and trusted-host
+  configuration before enabling network access.
+- [ ] Harden network-facing throttling and review authentication, operations,
+  and session lifecycles before enabling network access.
+- [ ] Complete real-infrastructure deployment, backup/restore, and
+  credential-rotation guidance, validate recovery, and finish production
+  hardening before production use.
+- [ ] Build Docker container images and document Docker deployment.
+- [ ] Establish a deployment pipeline.
+- [ ] Generate release notes for every release.
+- [ ] Create versioned releases.
+- [ ] Publish release Docker images to Docker Hub.
+
+These are planned changes, not implemented behavior. Task lists and the current
+navigation remain available until their replacements and migration are ready.
+Releases and container images must retain the experimental, local-only, and
+non-production warnings while those limitations remain.
 
 ## Development and verification
 

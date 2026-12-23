@@ -160,6 +160,35 @@ Startup discovery and token/key requests are bounded and HTTPS-only.
 Authentication problems produce a generic browser error; server logs identify
 rejected OIDC sign-ins without logging tokens, passwords, or provider responses.
 
+## Planned authentication provider coverage
+
+The goal is to support a broad range of authentication provider types beyond
+the current local-password and OpenID Connect options. The exact provider
+types, protocols, requirements, and priorities must be discussed and agreed
+before selecting or implementing additional integrations. No additional
+provider integration has been chosen yet.
+
+See [the development checklist](../README.md#planned-features) for this planned
+work and the related administration and security requirements.
+
+## Planned second-factor authentication
+
+Second-factor authentication is planned, not currently implemented. Users
+should be able to enroll and manage both of the following through their
+security settings in the UI:
+
+- TOTP authenticator applications.
+- Security keys using WebAuthn/FIDO2 as a second factor.
+
+The design must include secure enrollment, revocation and replacement of
+authenticators, and account recovery when a device is lost or unavailable.
+Recovery options, such as single-use recovery codes, must protect against
+account takeover rather than bypass second-factor protections.
+
+Agree on the enrollment and recovery policies, and how application-managed
+second factors interact with external identity providers, before implementation.
+These planned capabilities do not relax the current local-only restriction.
+
 ## Still required before network deployment
 
 - A deliberate TLS/reverse-proxy and trusted-host configuration.
