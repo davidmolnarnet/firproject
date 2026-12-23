@@ -2,6 +2,7 @@ package preview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -19,14 +20,15 @@ type backupState struct {
 }
 
 type backupView struct {
-	Pending  bool
-	LastSave string
-	Failed   bool
+	Pending          bool
+	LastSave         string
+	Failed           bool
+	RecoveryRequired bool
 }
 
-// EnableBackup starts a bounded, coalescing worker. Call stop before shutdown.
+// EnableBackup starts a bounded, coalescing worker. Call stop after requests finish.
 // The repository must already have been explicitly initialized by backup.Init.
-func (s *Server) EnableBackup(parent context.Context, directory string) (stop func(), err error) {
+func (s *Server) EnableBackup(parent context.Context, directory string) (stop func() error, err error) {
 	if s.backup != nil {
 		return nil, fmt.Errorf("Git backup is already configured")
 	}
@@ -78,16 +80,19 @@ func (s *Server) EnableBackup(parent context.Context, directory string) (stop fu
 		}
 	}()
 	var stopOnce sync.Once
-	return func() {
+	var finalErr error
+	return func() error {
 		stopOnce.Do(func() {
 			cancel()
 			<-done
 			flush, stopFlush := context.WithTimeout(context.Background(), 10*time.Second)
 			defer stopFlush()
-			if err := store.Snapshot(flush, s.contentMu.RLocker()); err != nil {
-				s.log.Printf("final Git backup: %v; project files remain saved locally", err)
+			finalErr = store.Snapshot(flush, s.contentMu.RLocker())
+			if finalErr != nil {
+				s.log.Printf("final Git backup: %v; project files remain saved locally", finalErr)
 			}
 		})
+		return finalErr
 	}, nil
 }
 
@@ -106,7 +111,10 @@ func (s *Server) backupView() *backupView {
 	}
 	s.backup.mu.Lock()
 	defer s.backup.mu.Unlock()
-	view := &backupView{Pending: s.backup.pending || s.backup.running, Failed: s.backup.lastErr != nil}
+	view := &backupView{
+		Pending: s.backup.pending || s.backup.running, Failed: s.backup.lastErr != nil,
+		RecoveryRequired: errors.Is(s.backup.lastErr, backup.ErrRecoveryRequired),
+	}
 	if !s.backup.lastSave.IsZero() {
 		view.LastSave = s.backup.lastSave.Format(time.RFC3339)
 	}

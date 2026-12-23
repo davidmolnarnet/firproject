@@ -86,6 +86,62 @@ func accountSignIn(t *testing.T, client *http.Client, base, user, password strin
 	}
 }
 
+func TestAccountServerUsesActualConfigurationPath(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "project")
+	if err := content.InitProject(root, "project", "Project"); err != nil {
+		t.Fatal(err)
+	}
+	pair, err := accountCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, other := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(other, "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(filepath.Join(other, "child"), link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	config := identity.Config{
+		ProjectDirectory: root,
+		Users:            []identity.User{{ID: "wrong-editor", Role: "editor", PasswordHash: pair[1]}},
+	}
+	saveAccounts(t, filepath.Join(parent, "accounts.json"), config)
+	config.Users[0].ID = "actual-editor"
+	actual := filepath.Join(other, "accounts.json")
+	saveAccounts(t, actual, config)
+	path := link + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "accounts.json"
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relativeParent, err := filepath.Rel(cwd, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative := filepath.Join(relativeParent, "link") + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "accounts.json"
+	for name, configPath := range map[string]string{"absolute": path, "relative": relative} {
+		t.Run(name, func(t *testing.T) {
+			config.Users[0].ID = "actual-editor"
+			saveAccounts(t, actual, config)
+			server, err := NewWithAccounts(context.Background(), root, "127.0.0.1:8080", configPath, log.New(&bytes.Buffer{}, "", 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if server.accounts.Users[0].ID != "actual-editor" {
+				t.Fatalf("server loaded wrong account: %q", server.accounts.Users[0].ID)
+			}
+			config.Users[0].ID = "updated-editor"
+			saveAccounts(t, actual, config)
+			reloaded, err := identity.Load(server.accountPath, root)
+			if err != nil || reloaded.Users[0].ID != "updated-editor" {
+				t.Fatalf("server would reload wrong account: %+v, %v", reloaded, err)
+			}
+		})
+	}
+}
+
 func TestAccountRolesAndCommentIdentity(t *testing.T) {
 	web, _, client, root, _, _, password := accountServer(t, context.Background(), nil)
 	_, login := request(t, client, http.MethodGet, web.URL+"/login", nil)
@@ -119,7 +175,7 @@ func TestAccountRolesAndCommentIdentity(t *testing.T) {
 	}
 	accountSignIn(t, client, web.URL, "test-viewer", password)
 	_, page = request(t, client, http.MethodGet, web.URL+"/?id=first", nil)
-	for _, editing := range []string{`href="/new?`, `href="/edit-`, `action="/upload"`, `action="/comment"`, "Posted as"} {
+	for _, editing := range []string{`href="/new?`, `href="/edit-`, `action="/edit-text"`, `action="/edit-planning"`, `action="/upload"`, `action="/comment"`, "Posted as"} {
 		if strings.Contains(page, editing) {
 			t.Fatalf("viewer was offered editing control %q", editing)
 		}
@@ -138,6 +194,12 @@ func TestAccountRolesAndCommentIdentity(t *testing.T) {
 	_, board := request(t, client, http.MethodGet, web.URL+"/?view=board", nil)
 	if strings.Contains(board, `draggable="true"`) || strings.Contains(board, `action="/move-status"`) {
 		t.Fatal("viewer board offered status changes")
+	}
+	response, board = request(t, client, http.MethodGet, web.URL+"/?view=board&id=first", nil)
+	if response.StatusCode != http.StatusOK || !strings.Contains(board, "Task body") ||
+		strings.Contains(board, `href="/edit-`) || strings.Contains(board, `action="/edit-text"`) ||
+		strings.Contains(board, `action="/edit-planning"`) || strings.Contains(board, `action="/comment"`) {
+		t.Fatal("viewer board selection did not preserve read-only access")
 	}
 	response, _ = request(t, client, http.MethodPost, web.URL+"/theme", url.Values{"csrf": {csrf}, "theme": {"dark"}})
 	if response.StatusCode != http.StatusSeeOther {

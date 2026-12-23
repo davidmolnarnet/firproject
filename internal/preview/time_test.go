@@ -57,7 +57,7 @@ func TestTimeTrackingRoutesAndPersistence(t *testing.T) {
 	values.Set("action", "manual")
 	values.Set("started", "2026-03-01T10:00")
 	values.Set("finished", "2026-03-01T11:30:00")
-	values.Set("notes", "Literal <script>notes</script>")
+	values.Set("notes", "\nLiteral <script>notes</script>")
 	response, _ = request(t, client, http.MethodPost, web.URL+"/time", values)
 	if response.StatusCode != http.StatusSeeOther {
 		t.Fatal("manual time could not be saved")
@@ -69,7 +69,8 @@ func TestTimeTrackingRoutesAndPersistence(t *testing.T) {
 	}
 	values.Set("started", "invalid")
 	response, page = request(t, client, http.MethodPost, web.URL+"/time", values)
-	if response.StatusCode != http.StatusBadRequest || !strings.Contains(page, "Literal &lt;script&gt;notes") ||
+	if response.StatusCode != http.StatusBadRequest ||
+		!strings.Contains(page, "<textarea id=\"time-notes\" name=\"notes\" rows=\"2\" maxlength=\"1000\">\n\nLiteral &lt;script&gt;notes") ||
 		!strings.Contains(page, `class="manual-time" open`) {
 		t.Fatal("invalid manual entry lost its retained draft")
 	}

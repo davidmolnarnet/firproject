@@ -58,6 +58,19 @@ func TestMoveTaskStatusFromBoard(t *testing.T) {
 	}
 }
 
+func TestBoardShowsImmediateTaskParent(t *testing.T) {
+	project := content.Document{Metadata: content.Metadata{Type: "project", Title: "Project"}, Children: []content.Document{
+		{Metadata: content.Metadata{Type: "task", Title: "Parent", Status: "open"}, Children: []content.Document{
+			{Metadata: content.Metadata{Type: "task", Title: "Subtask", Status: "open"}},
+		}},
+	}}
+	board := buildBoard(project)
+	if len(board) == 0 || len(board[0].Tasks) != 2 || board[0].Tasks[0].ParentTitle != "Project" ||
+		board[0].Tasks[1].ParentTitle != "Parent" {
+		t.Fatalf("board lost parent context: %+v", board)
+	}
+}
+
 func TestThemePreferenceAndCSRF(t *testing.T) {
 	web, _, client, _, _ := testServer(t)
 	signIn(t, client, web.URL)
@@ -183,7 +196,7 @@ func TestThemePreferenceAfterSignIn(t *testing.T) {
 
 func TestBoardGroupsNestedTasksAndEscapesContent(t *testing.T) {
 	web, _, client, root, _ := testServer(t)
-	subtask := filepath.Join(root, "lists", "todo", "tasks", "first", "tasks", "nested")
+	subtask := filepath.Join(root, "features", "todo", "tasks", "first", "tasks", "nested")
 	if err := os.MkdirAll(subtask, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +210,7 @@ func TestBoardGroupsNestedTasksAndEscapesContent(t *testing.T) {
 	}
 	signIn(t, client, web.URL)
 	response, page := request(t, client, http.MethodGet, web.URL+"/?view=board", nil)
-	for _, expected := range []string{"No status set", "First task", "In progress", "&lt;script&gt;nested&lt;/script&gt;", "To do", "2028-03-02", "/?id=nested"} {
+	for _, expected := range []string{"No status set", "First task", "In progress", "&lt;script&gt;nested&lt;/script&gt;", "To do", "2028-03-02", "/?view=board&amp;id=nested#item-details"} {
 		if !strings.Contains(page, expected) {
 			t.Errorf("board missing %q", expected)
 		}
@@ -205,9 +218,74 @@ func TestBoardGroupsNestedTasksAndEscapesContent(t *testing.T) {
 	if response.StatusCode != http.StatusOK || strings.Contains(page, "<script>nested</script>") {
 		t.Fatalf("board status or escaping incorrect: %d", response.StatusCode)
 	}
-	response, _ = request(t, client, http.MethodGet, web.URL+"/?view=board&id=first", nil)
+	response, page = request(t, client, http.MethodGet, web.URL+"/?view=board&id=first", nil)
+	if response.StatusCode != http.StatusOK || !strings.Contains(page, "Task board") || !strings.Contains(page, "Task body") {
+		t.Fatalf("board selection did not preserve the view and details: %d", response.StatusCode)
+	}
+	response, _ = request(t, client, http.MethodGet, web.URL+"/?view=board&id=missing", nil)
 	if response.StatusCode != http.StatusNotFound {
-		t.Fatalf("ambiguous board view accepted: %d", response.StatusCode)
+		t.Fatalf("board accepted an unknown selection: %d", response.StatusCode)
+	}
+}
+
+func TestWorkspaceNavigationKeepsAndIndicatesSelection(t *testing.T) {
+	web, _, client, root, _ := testServer(t)
+	signIn(t, client, web.URL)
+	_, version, err := content.ReadPlanning(root, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := content.UpdatePlanning(root, "first", version, content.PlanningFields{
+		Status: "in-progress", Priority: "urgent", Severity: "critical", PlannedStart: "2028-02-29",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path, selectedLink string
+	}{
+		{"/?view=board&id=first", `class="board-card-link is-selected" href="/?view=board&amp;id=first#item-details" aria-current="true"`},
+		{"/?view=gantt&id=first", `class="gantt-item is-selected" href="/?view=gantt&amp;id=first#item-details" aria-current="true"`},
+		{"/?view=calendar&month=2028-02&id=first", `class="calendar-entry calendar-planned is-selected" href="/?view=calendar&amp;month=2028-02&amp;id=first#item-details" aria-current="true"`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			response, page := request(t, client, http.MethodGet, web.URL+tc.path, nil)
+			for _, expected := range []string{
+				tc.selectedLink,
+				`href="/?id=first"`, `href="/?view=board&amp;id=first"`, `href="/?view=gantt&amp;id=first"`,
+				`data-status="in-progress">In progress`, `data-priority="urgent">urgent`, `data-severity="critical">critical`,
+				`href="#workspace-main"`,
+			} {
+				if !strings.Contains(page, expected) {
+					t.Errorf("workspace missing %q", expected)
+				}
+			}
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("workspace status: %d", response.StatusCode)
+			}
+		})
+	}
+	_, page := request(t, client, http.MethodGet, web.URL+"/?view=board", nil)
+	if strings.Contains(page, `aria-current="true"`) || !strings.Contains(page, `href="/?view=gantt"`) {
+		t.Fatal("unselected board invented an item selection")
+	}
+	if !strings.Contains(page, `Priority: urgent`) || !strings.Contains(page, `Severity: critical`) ||
+		!strings.Contains(page, `No tasks in this status.`) {
+		t.Fatal("board did not display task fields and empty statuses")
+	}
+}
+
+func TestWorkspaceDisplaysCustomStatusSafely(t *testing.T) {
+	web, _, client, root, _ := testServer(t)
+	task := filepath.Join(root, "features", "todo", "tasks", "first", "task.md")
+	data := "---\ntype: task\nid: first\ntitle: First task\nstatus: \"legacy <review>\"\n---\n"
+	if err := os.WriteFile(task, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	signIn(t, client, web.URL)
+	response, page := request(t, client, http.MethodGet, web.URL+"/?view=board&id=first", nil)
+	if response.StatusCode != http.StatusOK || !strings.Contains(page, `data-status="legacy &lt;review&gt;">legacy &lt;review&gt;`) ||
+		strings.Contains(page, "legacy <review>") {
+		t.Fatal("custom status was lost or rendered unsafely")
 	}
 }
 
@@ -250,7 +328,7 @@ func TestHierarchyProvidesContextualCreateMenus(t *testing.T) {
 
 func TestCommentsAreDisplayedOnTheirOwner(t *testing.T) {
 	web, _, client, root, _ := testServer(t)
-	dir := filepath.Join(root, "lists", "todo", "tasks", "first", "comments", "note")
+	dir := filepath.Join(root, "features", "todo", "tasks", "first", "comments", "note")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +351,7 @@ func TestCommentsAreDisplayedOnTheirOwner(t *testing.T) {
 	}
 }
 
-func uploadRequest(t *testing.T, client *http.Client, address, csrf, owner, filename string, data io.Reader) (*http.Response, string) {
+func uploadRequest(t *testing.T, client *http.Client, address, csrf, owner, filename string, data io.Reader, context ...url.Values) (*http.Response, string) {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -282,6 +360,15 @@ func uploadRequest(t *testing.T, client *http.Client, address, csrf, owner, file
 	}
 	if err := writer.WriteField("id", owner); err != nil {
 		t.Fatal(err)
+	}
+	for _, values := range context {
+		for key, entries := range values {
+			for _, entry := range entries {
+				if err := writer.WriteField(key, entry); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 	}
 	part, err := writer.CreateFormFile("file", filename)
 	if err != nil {
@@ -308,6 +395,112 @@ func uploadRequest(t *testing.T, client *http.Client, address, csrf, owner, file
 		t.Fatal(err)
 	}
 	return response, string(result)
+}
+
+func TestInspectorActionsPreserveWorkspaceContext(t *testing.T) {
+	for _, endpoint := range []string{"edit-text", "edit-planning"} {
+		t.Run(endpoint, func(t *testing.T) {
+			web, _, client, _, _ := testServer(t)
+			signIn(t, client, web.URL)
+			response, page := request(t, client, http.MethodGet, web.URL+"/?view=calendar&month=2028-02&id=first", nil)
+			if response.StatusCode != http.StatusOK || !strings.Contains(page, `href="/`+endpoint+`?id=first&amp;view=calendar&amp;month=2028-02"`) {
+				t.Fatal("inspector editor link lost its calendar context")
+			}
+			response, page = request(t, client, http.MethodGet, web.URL+"/"+endpoint+"?id=first&view=calendar&month=2028-02", nil)
+			revision := regexp.MustCompile(`name="revision" value="([^"]+)"`).FindStringSubmatch(page)
+			if response.StatusCode != http.StatusOK || len(revision) != 2 || !strings.Contains(page, `name="month" value="2028-02"`) ||
+				!strings.Contains(page, `href="/?view=calendar&amp;month=2028-02&amp;id=first"`) {
+				t.Fatal("editor did not retain calendar context")
+			}
+			values := url.Values{
+				"csrf": {getCSRF(t, page)}, "id": {"first"}, "view": {"calendar"}, "month": {"2028-02"},
+				"revision": {"stale"}, "title": {"Draft title"}, "description": {"Draft description"}, "status": {"done"},
+			}
+			response, page = request(t, client, http.MethodPost, web.URL+"/"+endpoint, values)
+			if response.StatusCode != http.StatusConflict || !strings.Contains(page, `name="month" value="2028-02"`) ||
+				!strings.Contains(page, "Save reviewed changes") {
+				t.Fatalf("conflict lost workspace context: %d", response.StatusCode)
+			}
+			values.Set("revision", regexp.MustCompile(`name="revision" value="([^"]+)"`).FindStringSubmatch(page)[1])
+			response, _ = request(t, client, http.MethodPost, web.URL+"/"+endpoint, values)
+			if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/?view=calendar&month=2028-02&id=first" {
+				t.Fatalf("reviewed save lost workspace context: %d %q", response.StatusCode, response.Header.Get("Location"))
+			}
+		})
+	}
+
+	t.Run("comment time and upload", func(t *testing.T) {
+		web, _, client, root, _ := testServer(t)
+		signIn(t, client, web.URL)
+		_, page := request(t, client, http.MethodGet, web.URL+"/?view=calendar&month=2028-02&id=first", nil)
+		csrf := getCSRF(t, page)
+		values := url.Values{"csrf": {csrf}, "id": {"first"}, "view": {"calendar"}, "month": {"2028-02"}, "body": {" "}}
+		response, page := request(t, client, http.MethodPost, web.URL+"/comment", values)
+		if response.StatusCode != http.StatusBadRequest || !strings.Contains(page, `name="month" value="2028-02"`) || !strings.Contains(page, "Calendar") {
+			t.Fatal("invalid comment lost calendar context")
+		}
+		values.Set("body", "A comment")
+		response, _ = request(t, client, http.MethodPost, web.URL+"/comment", values)
+		if response.StatusCode != http.StatusSeeOther || !strings.HasPrefix(response.Header.Get("Location"), "/?view=calendar&month=2028-02&id=first#") {
+			t.Fatal("comment redirect lost calendar context")
+		}
+		values.Set("action", "manual")
+		values.Set("started", "invalid")
+		response, page = request(t, client, http.MethodPost, web.URL+"/time", values)
+		if response.StatusCode != http.StatusBadRequest || !strings.Contains(page, `name="month" value="2028-02"`) {
+			t.Fatal("invalid time entry lost calendar context")
+		}
+		values.Set("action", "start")
+		response, _ = request(t, client, http.MethodPost, web.URL+"/time", values)
+		if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/?view=calendar&month=2028-02&id=first#time-tracking" {
+			t.Fatal("timer redirect lost calendar context")
+		}
+		response, _ = uploadRequest(t, client, web.URL, csrf, "first", "test.txt", strings.NewReader("test"), values)
+		if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/?view=calendar&month=2028-02&id=first" {
+			t.Fatal("upload redirect lost calendar context")
+		}
+		project, err := content.LoadProject(root)
+		if err != nil || len(findDocument(&project, "first").Children) != 2 {
+			t.Fatalf("actions were not saved: %v", err)
+		}
+	})
+}
+
+func TestInspectorActionsRejectInvalidWorkspaceContext(t *testing.T) {
+	web, _, client, root, _ := testServer(t)
+	signIn(t, client, web.URL)
+	_, page := request(t, client, http.MethodGet, web.URL+"/?id=first", nil)
+	values := url.Values{
+		"csrf": {getCSRF(t, page)}, "id": {"first"}, "view": {"https://example.invalid"}, "body": {"must not save"},
+		"title": {"must not save"}, "description": {"must not save"}, "action": {"start"},
+	}
+	for _, endpoint := range []string{"edit-text", "edit-planning", "comment", "time"} {
+		response, _ := request(t, client, http.MethodPost, web.URL+"/"+endpoint, values)
+		if response.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s accepted an invalid view: %d", endpoint, response.StatusCode)
+		}
+	}
+	response, _ := uploadRequest(t, client, web.URL, values.Get("csrf"), "first", "test.txt", strings.NewReader("test"), values)
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("upload accepted an invalid view: %d", response.StatusCode)
+	}
+	values.Set("view", "calendar")
+	values.Set("month", "not-a-month")
+	response, _ = request(t, client, http.MethodPost, web.URL+"/comment", values)
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatal("invalid calendar month accepted")
+	}
+	project, err := content.LoadProject(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := findDocument(&project, "first")
+	if item.Title != "First task" || len(item.Children) != 0 {
+		t.Fatal("invalid workspace context changed project content")
+	}
+	if _, _, active := content.ActiveTimer(project, "preview"); active {
+		t.Fatal("invalid workspace context started a timer")
+	}
 }
 
 func TestUploadAndDownloadAttachment(t *testing.T) {

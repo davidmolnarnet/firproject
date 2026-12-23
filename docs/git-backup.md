@@ -26,6 +26,9 @@ firproject serve --backup-repo /private/backups/fir-projects /data/my-project
 The parent directory must exist. `backup-init` refuses any existing destination
 instead of initializing it, including an existing source-code repository.
 Initialization errors may leave the newly created directory for inspection.
+Backup paths are resolved according to their actual filesystem location before
+use, including symbolic-link parents followed by `..`. Prefer unambiguous paths
+so the intended destination is clear.
 Serving without `--backup-repo` never initializes or writes a Git repository.
 Keep all service options before the project path.
 
@@ -38,16 +41,17 @@ fir-projects/
   projects/
     my-project/
       project.md
-      lists/
+      tasks/
       comments/
       attachments/
 ```
 
 Comments, time records, and attachment bytes are included, as are all other validated content
-files. Account configuration, password hashes, OIDC credentials, and sessions
-are **not** project content and must stay outside both the source project and
-the backup directory. Git history retains previous versions and removed
-attachments; deletion in a later version is not a secure purge from history.
+files. The empty project server lock is operational state and is not included.
+Account configuration, password hashes, OIDC credentials, and sessions are
+**not** project content and must stay outside both the source project and the
+backup directory. Git history retains previous versions and removed attachments;
+deletion in a later version is not a secure purge from history.
 
 ### Separate or shared repositories
 
@@ -59,10 +63,15 @@ and pass the **same** backup directory to their servers. Each snapshot updates
 only `projects/<that-project-id>`. A local source registry in
 `.git/fir-sources.json` binds each ID to its canonical source directory; another
 directory with the same ID is rejected rather than overwriting it. Do not copy
-that registry into Git history or edit it while servers are running.
+that registry into Git history or edit it while servers are running. Its staged
+file is synced before publication; directory entries are not yet synced, so
+this does not guarantee crash durability.
 
 Repository operations are serialized with a local lock. A busy repository can
 temporarily show a backup warning on another server; it retries automatically.
+If the lock was replaced, the server reports an error and does not remove the
+replacement. Do not manually remove or replace a lock while a backup is running;
+the identity check does not make concurrent external lock manipulation safe.
 This lock is not a distributed lock: do not mount a shared repository across
 hosts or run two authoritative servers for the same project.
 
@@ -74,16 +83,31 @@ Saves are grouped on a two-second cadence, without indefinitely postponing
 backup during a continuous editing burst. Unchanged snapshots create no
 additional commit. The source read lock is held only while validating and
 copying; remote networking does not block application edits.
+Copied snapshot files are synced before publication. Read, write, sync, or
+close failures prevent the snapshot from being published. Directory entries
+and Git's own storage are not covered by this file-sync step, so it is not a
+complete crash-durability guarantee.
 
 The project UI shows pending, successful, or failed backup status, including
 the last completed success time in UTC. Reload to refresh this status. A remote
 failure is still a failure even if its local commit succeeded. Failed backups
 retry after approximately 30 seconds; existing local commits are pushed on a
-later retry even if no new files changed.
+later retry even if no new files changed. Before replacing an uncommitted
+working snapshot from an interrupted backup, the server validates and commits
+it, preserving that captured state before saving newer project content. If
+staged and working versions differ, or the pending snapshot is invalid, each
+attempt reports an error instead of choosing or overwriting either version.
+If a prior backup left a private staging or registry entry, subsequent
+snapshots report a failure and leave the entry untouched for manual recovery.
+For these entries and ambiguous or invalid pending snapshots, the preview
+displays a recovery-specific warning without disclosing repository paths or
+entry names; the server log contains the detailed error.
 
 Normal Ctrl+C/SIGTERM shutdown drains HTTP requests, stops the worker, then
-attempts a final backup with a ten-second total deadline. Individual Git
-commands are bounded to 30 seconds during normal operation and cannot request
+attempts a final backup with a ten-second context deadline. Copying checks for
+cancellation between reads, but filesystem operations, including sync, cannot
+be interrupted by the deadline and can delay shutdown. Individual Git commands
+are bounded to 30 seconds during normal operation and cannot request
 interactive credentials. Abrupt termination or shutdown timeouts may leave
 changes saved only in the live project until the next successful snapshot.
 Do not treat the status banner or a local Git repository on the same disk as a
@@ -147,6 +171,9 @@ effect until an explicit, reviewed LFS integration is implemented.
 
 ## Failure recovery
 
+- If the final backup fails during shutdown, the server logs the failure and
+  exits with a nonzero status. Project files remain local; inspect and correct
+  the backup problem before relying on the backup.
 - Check the UI and server output. Git subprocess output is deliberately
   suppressed because providers/helpers can print secrets. Logs identify the
   failing Git operation without recording remote credentials or responses.
@@ -158,10 +185,25 @@ effect until an explicit, reviewed LFS integration is implemented.
   leave its own index lock; inspect rather than blindly deleting it.
 - Temporary `.git/fir-stage-*`, `.git/fir-stage-*-previous`, and
   `.git/fir-sources-*` entries are private staging/recovery artifacts, not
-  committed content. Stop writers and inspect them before targeted cleanup.
+  committed content. Their presence blocks new snapshots, including for other
+  projects sharing the repository. Stop all writers and inspect and preserve
+  these entries, the working snapshots, and the Git index before recovery.
+  Snapshot stages and retained previous snapshots are checked for replacement
+  before publication, restoration, and cleanup. Source-registry stages are
+  checked before publication and cleanup. Detected replacements are left for
+  inspection. These checks are not atomic and do not support external changes
+  while a backup is running.
+  If a working snapshot is missing, a `-previous` directory may contain it;
+  determine the intended state before restoring it. Move recovery data to a
+  separate private location only after review, then retry. Do not blindly
+  delete staged data or assume it is already committed.
 - Unrelated staged paths cause an error rather than being included in a
   project's automatic commit. Do not edit or stage files manually in a running
   backup working directory.
+- For a pending snapshot with conflicting staged and working versions, or an
+  invalid pending snapshot, stop all servers using the repository. Preserve
+  both the Git index and working directory before inspecting or repairing them.
+  Do not reset or discard either version without reviewing its contents.
 
 ## Restore
 
@@ -173,6 +215,15 @@ untouched copy of the original project until you have validated the restore:
 ```sh
 firproject validate /data/restored-project
 ```
+
+Inspect important items, comments, attachments, and time records in the
+restored copy before relying on it. Resume editing only in the intended
+project directory, and verify a new backup after making changes.
+
+Snapshots from an older preview may contain Task Lists and cannot be loaded by
+the current preview. Preserve those snapshots and use the
+[preview reset guidance](content-format.md#resetting-older-preview-projects);
+there is no automatic conversion of their content or history.
 
 Account credentials are intentionally separate: restore/provision them
 independently, and update the private authentication configuration's canonical

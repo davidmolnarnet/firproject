@@ -25,15 +25,58 @@ func TestValidNestedProject(t *testing.T) {
 	writeObject(t, epic, "epic.md", "epic", "epic")
 	feature := filepath.Join(epic, "features", "feature")
 	writeObject(t, feature, "feature.md", "feature", "feature")
-	list := filepath.Join(feature, "lists", "list")
-	writeObject(t, list, "list.md", "list", "list")
-	task := filepath.Join(list, "tasks", "task")
+	task := filepath.Join(feature, "tasks", "task")
 	writeObject(t, task, "task.md", "task", "task")
 	subtask := filepath.Join(task, "tasks", "subtask")
 	writeObject(t, subtask, "task.md", "task", "subtask")
 	writeObject(t, filepath.Join(subtask, "tasks", "deep"), "task.md", "task", "deep")
 	if err := ValidateProject(root); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLegacyTaskListIsRejectedWithoutChangingData(t *testing.T) {
+	for _, parentType := range []string{"project", "epic", "feature"} {
+		t.Run(parentType, func(t *testing.T) {
+			root := t.TempDir()
+			writeObject(t, root, "project.md", "project", "project")
+			parent := root
+			if parentType != "project" {
+				parent = filepath.Join(root, "epics", "epic")
+				writeObject(t, parent, "epic.md", "epic", "epic")
+			}
+			if parentType == "feature" {
+				parent = filepath.Join(parent, "features", "feature")
+				writeObject(t, parent, "feature.md", "feature", "feature")
+			}
+			list := filepath.Join(parent, "lists", "old")
+			writeObject(t, list, "list.md", "list", "old")
+			task := filepath.Join(list, "tasks", "task")
+			writeObject(t, task, "task.md", "task", "task")
+			paths := []string{filepath.Join(list, "list.md"), filepath.Join(task, "task.md")}
+			before := make([][]byte, len(paths))
+			for i, path := range paths {
+				var err error
+				before[i], err = os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, operation := range []func() error{
+				func() error { return ValidateProject(root) },
+				func() error { _, err := AddComment(root, "project", "user", "new"); return err },
+			} {
+				if err := operation(); err == nil || !strings.Contains(err.Error(), "legacy Task List") {
+					t.Fatalf("legacy data was not explicitly rejected: %v", err)
+				}
+			}
+			for i, path := range paths {
+				after, err := os.ReadFile(path)
+				if err != nil || string(after) != string(before[i]) {
+					t.Fatalf("legacy file changed: %q, %v", path, err)
+				}
+			}
+		})
 	}
 }
 
@@ -44,13 +87,14 @@ func TestInvalidProject(t *testing.T) {
 		want string
 	}{
 		{"duplicate ID", func(t *testing.T, root string) {
-			writeObject(t, filepath.Join(root, "lists", "project"), "list.md", "list", "project")
+			writeObject(t, filepath.Join(root, "tasks", "project"), "task.md", "task", "project")
 		}, "duplicate id"},
 		{"wrong nesting", func(t *testing.T, root string) {
-			writeObject(t, filepath.Join(root, "features", "feature"), "feature.md", "feature", "feature")
+			writeObject(t, filepath.Join(root, "tasks", "task", "features", "feature"), "feature.md", "feature", "feature")
+			writeObject(t, filepath.Join(root, "tasks", "task"), "task.md", "task", "task")
 		}, "unexpected file or directory"},
 		{"wrong directory", func(t *testing.T, root string) {
-			writeObject(t, filepath.Join(root, "lists", "other"), "list.md", "list", "list")
+			writeObject(t, filepath.Join(root, "tasks", "other"), "task.md", "task", "task")
 		}, "directory name must match"},
 		{"unknown metadata", func(t *testing.T, root string) {
 			text := "---\ntype: project\nid: project\ntitle: Example\nunknown: value\n---\n"
@@ -111,9 +155,7 @@ func TestFrontMatterLineEndings(t *testing.T) {
 func TestLoadProjectReadsHierarchyAndPreservesBody(t *testing.T) {
 	root := t.TempDir()
 	writeObject(t, root, "project.md", "project", "project")
-	list := filepath.Join(root, "lists", "launch")
-	writeObject(t, list, "list.md", "list", "launch")
-	task := filepath.Join(list, "tasks", "write-guide")
+	task := filepath.Join(root, "tasks", "write-guide")
 	if err := os.MkdirAll(task, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -125,10 +167,10 @@ func TestLoadProjectReadsHierarchyAndPreservesBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if project.ID != "project" || len(project.Children) != 1 || len(project.Children[0].Children) != 1 {
+	if project.ID != "project" || len(project.Children) != 1 {
 		t.Fatalf("unexpected hierarchy: %+v", project)
 	}
-	got := project.Children[0].Children[0]
+	got := project.Children[0]
 	if got.ID != "write-guide" || got.Start != "2028-02-29" || got.Due != "2028-03-01" ||
 		len(got.Assignees) != 1 || got.Assignees[0] != "alice" || got.Description != "\r\n# Guide\r\n" {
 		t.Fatalf("unexpected task: %+v", got)

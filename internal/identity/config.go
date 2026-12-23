@@ -67,7 +67,14 @@ func Load(path, projectRoot string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve project directory: %w", err)
 	}
-	absolute, err := filepath.Abs(path)
+	original, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("inspect authentication file: %w", err)
+	}
+	if !original.Mode().IsRegular() {
+		return nil, fmt.Errorf("authentication file must be a regular private file (mode 0600)")
+	}
+	absolute, err := canonical(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve authentication file: %w", err)
 	}
@@ -91,7 +98,7 @@ func Load(path, projectRoot string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("inspect authentication file: %w", err)
 	}
-	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
+	if !info.Mode().IsRegular() || !os.SameFile(original, info) || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
 		return nil, fmt.Errorf("authentication file must be a regular private file (mode 0600)")
 	}
 	file, err := os.Open(absolute)
@@ -165,11 +172,11 @@ func Load(path, projectRoot string) (*Config, error) {
 }
 
 func canonical(path string) (string, error) {
-	absolute, err := filepath.Abs(path)
+	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(absolute)
+	return filepath.Abs(resolved)
 }
 
 func HTTPSURL(value string) bool {

@@ -1,0 +1,37 @@
+{{define "draft-recovery.html"}}
+<!doctype html>
+<html lang="en"{{if ne .Theme "system"}} data-theme="{{.Theme}}"{{end}}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recover draft · FirProject</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/"><span class="brand-mark">{{template "icon" "project"}}</span><span>fir<span class="brand-light">project</span></span></a><span class="preview-badge">LOCAL PREVIEW</span></header>
+  <main class="form-page">
+    <a class="back-link" href="{{workspaceURL .View .ID .Month}}">← Return to item</a>
+    <section class="form-card">
+      <h1>{{if eq .Kind "comment"}}Comment{{else}}Manual time{{end}} draft</h1>
+      <p class="error" role="alert">{{.Notice}}</p>
+      <p>Copy this draft somewhere safe. Check the item before retrying to avoid duplicate records.</p>
+      <div class="item-form">
+        {{if eq .Kind "comment"}}
+        <label for="draft-comment">Comment</label>
+        <textarea id="draft-comment" rows="8" readonly>
+{{.CommentBody}}</textarea>
+        {{else}}
+        <label for="draft-started">Started (UTC)</label>
+        <input id="draft-started" value="{{.TimeInput.Started}}" readonly>
+        <label for="draft-finished">Finished (UTC)</label>
+        <input id="draft-finished" value="{{.TimeInput.Finished}}" readonly>
+        <label for="draft-notes">Notes</label>
+        <textarea id="draft-notes" rows="4" readonly>
+{{.TimeInput.Notes}}</textarea>
+        {{end}}
+      </div>
+    </section>
+  </main>
+</body>
+</html>
+{{end}}

@@ -52,10 +52,9 @@ type objectKind struct {
 }
 
 var kinds = map[string]objectKind{
-	"project":    {document: "project.md", children: map[string]string{"epics": "epic", "lists": "list", "milestones": "milestone", "events": "event", "comments": "comment", "attachments": "attachment"}},
-	"epic":       {document: "epic.md", children: map[string]string{"features": "feature", "lists": "list", "comments": "comment", "attachments": "attachment"}},
-	"feature":    {document: "feature.md", children: map[string]string{"lists": "list", "comments": "comment", "attachments": "attachment"}},
-	"list":       {document: "list.md", children: map[string]string{"tasks": "task", "comments": "comment", "attachments": "attachment"}},
+	"project":    {document: "project.md", children: map[string]string{"epics": "epic", "features": "feature", "tasks": "task", "milestones": "milestone", "events": "event", "comments": "comment", "attachments": "attachment"}},
+	"epic":       {document: "epic.md", children: map[string]string{"features": "feature", "tasks": "task", "comments": "comment", "attachments": "attachment"}},
+	"feature":    {document: "feature.md", children: map[string]string{"tasks": "task", "comments": "comment", "attachments": "attachment"}},
 	"task":       {document: "task.md", children: map[string]string{"tasks": "task", "comments": "comment", "attachments": "attachment"}},
 	"milestone":  {document: "milestone.md", children: map[string]string{"comments": "comment", "attachments": "attachment"}},
 	"event":      {document: "event.md", children: map[string]string{"comments": "comment", "attachments": "attachment"}},
@@ -71,12 +70,9 @@ func ValidateProject(root string) error {
 
 // LoadProject reads and validates the entire project without modifying files.
 func LoadProject(root string) (Document, error) {
-	info, err := os.Lstat(root)
+	root, err := normalizeProjectPath(root)
 	if err != nil {
-		return Document{}, fmt.Errorf("%s: %w", root, err)
-	}
-	if !info.IsDir() {
-		return Document{}, fmt.Errorf("%s: project must be a directory, not a symlink or file", root)
+		return Document{}, err
 	}
 	project, err := validateObject(root, "project", false, make(map[string]string))
 	if err != nil {
@@ -141,6 +137,26 @@ func validateObject(path, kind string, checkDirectoryID bool, seen map[string]st
 		if name == spec.document || (kind == "attachment" && name == "data") {
 			continue
 		}
+		if isWriteStage(name) {
+			return Document{}, interruptedWriteError(filepath.Join(path, name))
+		}
+		if name == "lists" && entry.IsDir() && (kind == "project" || kind == "epic" || kind == "feature") {
+			return Document{}, fmt.Errorf("%s: legacy Task List content is no longer supported; preserve the project and see the preview reset instructions", filepath.Join(path, name))
+		}
+		if kind == "project" && name == ProjectLockName {
+			if !entry.IsDir() {
+				return Document{}, fmt.Errorf("%s: server lock must be an empty directory", filepath.Join(path, name))
+			}
+
+			contents, err := os.ReadDir(filepath.Join(path, name))
+			if err != nil {
+				return Document{}, fmt.Errorf("inspect server lock: %w", err)
+			}
+			if len(contents) != 0 {
+				return Document{}, fmt.Errorf("%s: server lock must be an empty directory", filepath.Join(path, name))
+			}
+			continue
+		}
 		if name == "time" && kind != "comment" && kind != "attachment" && entry.IsDir() {
 			document.TimeEntries, err = readTimeEntries(filepath.Join(path, name), seen)
 			if err != nil {
@@ -159,6 +175,19 @@ func validateObject(path, kind string, checkDirectoryID bool, seen map[string]st
 		document.Children = append(document.Children, children...)
 	}
 	return document, nil
+}
+
+func isWriteStage(name string) bool {
+	for _, prefix := range []string{".fir-create-", ".fir-comment-", ".fir-upload-", ".fir-time-", ".fir-edit-"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func interruptedWriteError(path string) error {
+	return fmt.Errorf("%w: %s: possible interrupted write; stop the preview and inspect and preserve the staged data before recovery", ErrWriteRecoveryRequired, path)
 }
 
 func validateCollection(path, kind string, seen map[string]string) ([]Document, error) {

@@ -13,9 +13,7 @@ import (
 func TestAttachmentRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	writeObject(t, root, "project.md", "project", "project")
-	list := filepath.Join(root, "lists", "todo")
-	writeObject(t, list, "list.md", "list", "todo")
-	task := filepath.Join(list, "tasks", "task")
+	task := filepath.Join(root, "tasks", "task")
 	writeObject(t, task, "task.md", "task", "task")
 	payload := []byte{0, 1, 2, 255}
 	id, err := AddAttachment(root, "task", "résumé.pdf", bytes.NewReader(payload))
@@ -85,6 +83,29 @@ func TestAttachmentRejectsInvalidInputs(t *testing.T) {
 	}
 	if _, err := AddAttachment(root, "missing", "file.txt", strings.NewReader("data")); !errors.Is(err, ErrItemNotFound) {
 		t.Fatalf("missing owner: %v", err)
+	}
+}
+
+type failedAttachmentReader struct{ err error }
+
+func (r failedAttachmentReader) Read([]byte) (int, error) { return 0, r.err }
+
+func TestAttachmentReadFailureDoesNotPublish(t *testing.T) {
+	root := t.TempDir()
+	writeObject(t, root, "project.md", "project", "project")
+	readErr := errors.New("source read failure")
+	if _, err := AddAttachment(root, "project", "file.txt", failedAttachmentReader{readErr}); !errors.Is(err, readErr) {
+		t.Fatalf("got %v, want source read failure", err)
+	}
+	if err := ValidateProject(root); err != nil {
+		t.Fatalf("failed upload left invalid content: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "attachments"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("failed upload published entries: %v", entries)
 	}
 }
 

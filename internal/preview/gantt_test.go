@@ -12,7 +12,7 @@ import (
 
 func TestGanttHierarchyAndDateSemantics(t *testing.T) {
 	project := content.Document{Metadata: content.Metadata{Type: "project", Title: "Project"}, Children: []content.Document{
-		{Metadata: content.Metadata{Type: "list", Title: "List"}, Children: []content.Document{
+		{Metadata: content.Metadata{Type: "feature", Title: "Feature"}, Children: []content.Document{
 			{Metadata: content.Metadata{Type: "task", Title: "Task", PlannedStart: "2028-02-28", PlannedFinish: "2028-03-01"}, Children: []content.Document{
 				{Metadata: content.Metadata{Type: "task", Title: "Subtask", PlannedStart: "2028-02-29", PlannedFinish: "2028-02-29"}},
 				{Metadata: content.Metadata{Type: "comment", Title: "Skip"}},
@@ -31,7 +31,7 @@ func TestGanttHierarchyAndDateSemantics(t *testing.T) {
 		t.Fatalf("unexpected row count: %d", len(data.Rows))
 	}
 	task, subtask := data.Rows[2], data.Rows[3]
-	if task.Path != "Project / List" || subtask.Path != "Project / List / Task" ||
+	if task.Path != "Project / Feature" || subtask.Path != "Project / Feature / Task" ||
 		math.Abs(task.Width-680) > 0.001 || math.Abs(subtask.Width-680.0/3) > 0.001 {
 		t.Fatalf("hierarchy or inclusive leap day span incorrect: %+v %+v", task, subtask)
 	}
@@ -93,7 +93,7 @@ func TestGanttRouteAndTheme(t *testing.T) {
 	}
 	response, page := request(t, client, http.MethodGet, web.URL+"/?view=gantt", nil)
 	if response.StatusCode != http.StatusOK || !strings.Contains(page, `class="gantt-bar type-task"`) ||
-		!strings.Contains(page, "2028-03-05") || !strings.Contains(page, `href="/?id=first"`) ||
+		!strings.Contains(page, "2028-03-05") || !strings.Contains(page, `href="/?view=gantt&amp;id=first#item-details"`) ||
 		strings.Contains(page, "<img src=x") {
 		t.Fatalf("Gantt failed to display escaped project: %d %s", response.StatusCode, page)
 	}
@@ -103,8 +103,8 @@ func TestGanttRouteAndTheme(t *testing.T) {
 	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/?view=gantt" {
 		t.Fatalf("theme lost Gantt view: %d", response.StatusCode)
 	}
-	response, _ = request(t, client, http.MethodGet, web.URL+"/?view=gantt&id=first", nil)
-	if response.StatusCode != http.StatusNotFound {
-		t.Fatalf("ambiguous Gantt route: %d", response.StatusCode)
+	response, page = request(t, client, http.MethodGet, web.URL+"/?view=gantt&id=first", nil)
+	if response.StatusCode != http.StatusOK || !strings.Contains(page, "Gantt timeline") || !strings.Contains(page, "Task body") {
+		t.Fatalf("Gantt selection did not preserve the view and details: %d", response.StatusCode)
 	}
 }

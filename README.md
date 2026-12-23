@@ -78,12 +78,14 @@ grow as deep as your project needs.
 Development is at an early stage. This repository currently contains a
 local web preview, a content validator, and a JSON viewer. Available today:
 
-- **Structured projects:** epics, features, task lists, tasks, recursively nested
-  subtasks, milestones, and events.
+- **Structured projects:** optional epics and features, tasks, recursively
+  nested subtasks, milestones, and events.
 - **Planning and editing:** titles, descriptions, status, priority, severity,
   planned dates, and conflict-aware saves.
 - **Multiple views:** an interactive Kanban board, a read-only Gantt timeline,
   and a monthly calendar.
+- **Single-project workspace:** project navigation on the left, the selected
+  view in the center, and item details on the right, stacked on narrow screens.
 - **Item-local collaboration:** comments and attachment uploads/downloads.
 - **Time tracking:** persistent timers and manual records, with one active
   timer per user per project.
@@ -94,34 +96,25 @@ local web preview, a content validator, and a JSON viewer. Available today:
   local commits, and automatic push to a configured remote;
   see [Git backup](docs/git-backup.md).
 
-Calendar synchronization, Docker deployment, and the redesigned workspace and
-settings UI are not implemented yet. See the roadmap below.
+Calendar synchronization, Docker deployment, project selection and creation,
+and the settings UI are not implemented yet. The preview workspace is not yet
+the complete MVP workspace. See the roadmap below.
 
 ## Compatibility policy
 
-The **first published MVP release** establishes the compatibility baseline.
-Before that release, breaking changes are allowed, including removing Task List
-and changing the experimental format. Document preview-format changes and any
-required migration or reset steps; never silently discard existing data.
+The experimental preview may change incompatibly. The first MVP will be a fresh
+installation; automatic migration of preview projects and accounts is not
+planned. Preserve any preview data you need before resetting it; FirProject
+will not silently delete it.
 
-From the first release onward, **no intentional breaking changes** are allowed:
+The preview no longer opens projects containing the old Task List layer.
+Preserve the original project and backups before creating a new project; see
+the [preview reset instructions](docs/content-format.md#resetting-older-preview-projects).
 
-- Preserve backward and forward compatibility for published content,
-  configuration, backup formats, and public interfaces as they are introduced.
-  New releases must retain existing contracts; older readers must be able to
-  retain newer data in the declared compatible representation, even when they
-  cannot expose newer features.
-- Prefer additive changes, explicit format versions, capability negotiation,
-  and compatibility modes. Preserve unknown fields on read/write round trips;
-  never silently drop unsupported data or require destructive conversion.
-- Make compatibility a release gate: test baseline fixtures, old/new
-  read/write combinations, backup/restore, upgrades, and rollback paths.
-- Do not weaken security to preserve unsafe behavior. Resolve security and
-  compatibility conflicts before release rather than silently breaking either.
-
-This is a design and verification requirement, not a claim that arbitrary
-future software can be guaranteed bug-free. Compatibility also does not imply
-indefinite security maintenance of every historical binary.
+The first published MVP establishes the compatibility baseline. Later releases
+will preserve published content, configuration, backup formats, and interfaces
+without intentional breaking changes. Compatibility must not weaken security
+or imply indefinite security maintenance of older releases.
 
 ## MVP release checklist
 
@@ -130,149 +123,49 @@ with a Docker installation path**. It retains local-password and OpenID Connect
 authentication. Additional provider integrations, application-managed TOTP, and
 security-key second factors follow after the MVP.
 
-These are release gates, not claims about current readiness. Existing features
-also need release-level verification. The current local-only restrictions stay
-in force until the applicable security gates are completed and reviewed.
+The initial system administrator will be created during installation through a
+local web setup using a one-time code supplied in the terminal. This setup flow
+is planned, not implemented.
 
-- [ ] Agree on the initial roles/personas and application/project permission
-  matrix, including administration, recovery, and backup/restore privileges.
-- [ ] Define and version the first-release content, configuration, and backup
-  contracts; freeze baseline fixtures and test compatible evolution and rollback.
-- [ ] Finalize the hierarchy without Task List, retain recursive subtasks, and
-  document any required changes to existing preview projects.
-- [ ] Enforce one authoritative server per project and crash-safe, coordinated
-  writes, including interrupted-write and recovery tests.
-- [ ] Ship a usable three-pane project workspace with project selection/creation,
-  Overview, Board, read-only Gantt and Calendar, themes, and accessible navigation.
-- [ ] Verify core editing and conflict handling, basic in-place editors,
-  planning fields, board moves, owner-local comments and attachments, and
-  persistent timer/manual time tracking end to end.
-- [ ] Provide UI-based local/OIDC account administration, provisioning, password
-  recovery, and server-enforced project permissions; keep shared-code access
-  limited to local preview, never network deployment.
-- [ ] Expose all important post-installation application and project settings
-  through authorized UI menus, without requiring CLI or manual file edits.
-- [ ] Provide UI-managed project Git backup and system backup/restore, with
-  defined backup scope, protected private configuration, visible errors, and
-  verified recovery; keep credentials out of project Git snapshots.
-- [ ] Provide security audit events and an operational status view with visible
-  backup/storage failures, health/readiness checks, and secret-free diagnostics.
-- [ ] Implement and validate HTTPS/reverse-proxy and trusted-host handling,
-  including proxy headers, secure cookies, OIDC redirects, and documented
-  nginx, Caddy, and Traefik deployment examples.
-- [ ] Harden network throttling and session lifecycles; independently review
-  the deployment threat model and resolve release-blocking security findings.
-- [ ] Deliver documented Docker deployment with persistent storage,
-  least-privilege operation, credential rotation, and upgrade/recovery procedures.
-- [ ] Establish a verified deployment/release pipeline, versioned releases,
-  generated release notes, and Docker image publication to Docker Hub.
-- [ ] Pass clean-install, multi-user permission, restart, backup/restore, and
-  compatibility acceptance checks before approving the first deployable release.
+The following capabilities and release safeguards are planned, not complete.
+Existing preview features also require release-level verification. Until then,
+the preview remains local-only and must not be exposed or proxied to a network.
 
-Post-MVP work includes advanced field/comment/attachment management, optional
-attachment Git LFS support, item
-history and trash, search and My work, saved views, notifications, templates,
-recurring tasks, import/export, additional authentication providers and second
-factors, interactive Gantt/dependencies, Google Calendar integration,
-discussion evaluation, and public API/webhook integrations. Preserve the MVP
-contracts as these features are added.
+- [ ] System and project administration with project-member permissions.
+- [ ] Stable, compatible content, configuration, and backup formats.
+- [ ] Projects, optional epics and features, tasks, and nested subtasks without
+  a separate Task List layer.
+- [ ] Single-server project ownership and reliable, recoverable writes.
+- [ ] Project selection, creation, archiving, and recoverable deletion in an
+  accessible three-pane workspace.
+- [ ] Verified editing, planning, board, comments, attachments, and time tracking.
+- [ ] Web-based local/OIDC account administration and recovery.
+- [ ] Authorized application and project settings in the UI.
+- [ ] Project Git backup and system backup/restore managed through the UI.
+- [ ] Security audit and operational status.
+- [ ] HTTPS and reverse-proxy support.
+- [ ] Network security hardening and independent security review.
+- [ ] Documented Docker deployment and recovery.
+- [ ] Versioned releases, release notes, and published Docker images.
+- [ ] Installation, permissions, recovery, and compatibility acceptance checks.
 
 ## Planned features
 
-The full roadmap starts with first-release foundations and delivery, then
-builds additional capabilities on the MVP. The MVP checklist above defines the
-minimum release scope; security-first and compatibility apply to every item.
+Beyond the MVP capabilities above, FirProject is planned to include:
 
-- [ ] Agree on roles and personas, their responsibilities, and the permission
-  matrix for application-wide and project-specific actions and settings.
-- [ ] Establish the first-release compatibility baseline for content,
-  configuration, backups, and published interfaces; disallow intentional
-  breaking changes after that release.
-- [ ] Define the deployment threat model and obtain an independent review to
-  guide authentication, trust boundaries, and network protections.
-- [ ] Remove Task List as a separate item type before the first release; keep
-  tasks and recursively nested subtasks, documenting preview migration steps.
-- [ ] Enforce a single authoritative server per project. External editing while
-  serving remains unsupported.
-- [ ] Make writes crash-safe and coordinated, including multi-file operations,
-  interrupted-write recovery, and explicit disk-full/error handling.
-- [ ] Version content formats and migrations, preserve unknown fields, and test
-  backward/forward compatibility, upgrades, backup/restore, and rollback.
-- [ ] Design a clear three-pane layout and explore navigation alternatives to
-  the sidebar tree before implementing the redesigned workspace.
-- [ ] Organize workspaces around individual projects, each with its own Overview,
-  Board, Gantt, and Calendar views.
-- [ ] Allow creating new projects from the UI, with role-based authorization
-  and safe filesystem isolation.
-- [ ] Add discoverable, role-aware application and project settings menus,
-  enforcing the agreed permissions on the server as well as in the UI.
-- [ ] Add operator-friendly account provisioning, administration, and password
-  recovery through the UI.
-- [ ] Add browser-based project Git backup configuration, administration, and
-  recovery without weakening repository isolation or credential handling.
-- [ ] Add UI-based system backup and restore, distinct from project Git backups,
-  with role-based authorization and safeguards against accidental data loss.
-- [ ] Move all important post-installation application configuration into the
-  authorized UI instead of CLI commands or manual configuration-file edits.
-- [ ] Refine the UI toward state-of-the-art, intuitive UX with in-place editors,
-  color-distinguished fields, helpful icons, and accessible labels.
-- [ ] Add a security audit log for authentication events, permission changes,
-  exports, and restore operations, with access controls and no logged secrets.
-- [ ] Implement and validate deliberate TLS/reverse-proxy and trusted-host
-  configuration to support running behind proxies such as nginx, Caddy, or
-  Traefik before enabling network access. This is planned, not current support.
-- [ ] Harden network-facing throttling and review authentication, operations,
-  and session lifecycles before enabling network access.
-- [ ] Add an operational status view, visible backup/storage failures,
-  health/readiness endpoints, and structured diagnostics without secrets.
-- [ ] Complete real-infrastructure deployment, backup/restore, and
-  credential-rotation guidance, validate recovery, and finish production
-  hardening before production use.
-- [ ] Build Docker container images and document Docker deployment.
-- [ ] Establish a deployment pipeline.
-- [ ] Generate release notes for every release.
-- [ ] Create versioned releases.
-- [ ] Publish release Docker images to Docker Hub.
-- [ ] Extend conflict-aware editing to other existing fields, including
-  participants, task deadlines, and event timestamps.
-- [ ] Add per-item change history, reversible edits, and a trash/restore workflow
-  for accidental deletion without requiring a full system restore.
-- [ ] Add comment editing and deletion on each owning item, and complete
-  attachment management with appropriate security controls.
-- [ ] Add optional Git LFS handling for attachment payloads where supported by
-  the backup remote; preserve normal Git operation when LFS is not enabled,
-  verify object upload/download and full backup/restore, and report missing
-  tooling or objects explicitly.
-- [ ] Add a rebuildable local search index while keeping human-readable project
-  files as the authoritative source of data.
-- [ ] Add permission-aware global search across projects, tasks, and comments,
-  plus keyboard-driven quick navigation such as Ctrl+K.
-- [ ] Add a cross-project My work view for assigned, upcoming, overdue, and
-  currently timed tasks.
-- [ ] Add consistent filters and saved views across the relevant project views.
-- [ ] Add item following, mentions, an in-app notification inbox, and optional
-  email digests with user-controlled notification preferences.
-- [ ] Add reusable project and task templates.
-- [ ] Add recurring tasks for routine work and maintenance.
-- [ ] Add import and portable CSV/JSON export, documenting field mappings and
-  unsupported data before transfer; never silently lose content.
-- [ ] Broaden authentication provider support after discussing and agreeing on
-  provider types, protocols, requirements, and priorities. Do not select or
-  implement additional integrations before that discussion.
-- [ ] Add user-managed TOTP and security-key (WebAuthn/FIDO2) second factors
-  through the UI, with secure enrollment, revocation/replacement, and account
-  recovery for lost authenticators.
-- [ ] Add interactive Gantt scheduling and task dependencies, preserving nested
-  subtasks and keeping planned dates separate from deadlines and event times.
-- [ ] Add a Google Calendar connector.
-- [ ] Evaluate discussions without separating item comments from their owners.
-- [ ] Add a versioned public API and webhooks with scoped permissions and safe
-  outbound-request controls, including protection against internal-network access.
+- Richer in-place editing, additional conflict-aware fields, item history,
+  reversible changes, and item trash.
+- Expanded comment and attachment management, including optional Git LFS.
+- Project-wide and cross-project search, quick navigation, My work, filters,
+  and saved views.
+- Following, mentions, notifications, and optional email digests.
+- Templates, recurring tasks, and portable import/export.
+- Additional authentication providers, TOTP, and security-key second factors.
+- Interactive Gantt scheduling, task dependencies, and Google Calendar integration.
+- Evaluation of discussions, plus a versioned API and webhooks.
 
-These are planned changes, not implemented behavior. Task lists and the current
-navigation remain available until their first-release replacements are ready.
-Releases and container images must retain the experimental, local-only, and
-non-production warnings while those limitations remain.
+These features are not implemented yet. See the [development guide](AGENTS.md)
+for detailed development plans and decisions.
 
 ## Run
 
@@ -306,6 +199,7 @@ The CLI can also be run directly through Go:
 go run ./cmd/firproject init path/to/new-project my-project "My project"
 go run ./cmd/firproject validate path/to/project
 go run ./cmd/firproject show path/to/project
+go run ./cmd/firproject inspect-recovery path/to/project
 go run ./cmd/firproject serve path/to/project
 go test ./...
 ```
@@ -320,9 +214,12 @@ selects an available port.
 
 ## Using the preview
 
-Use the **plus icons** beside items to add content. The sidebar provides
-**Overview**, **Board**, **Gantt**, and **Calendar** views. Use the theme selector
-to switch between light, dark, and system appearance.
+Use the **plus icons** beside items to add content. The left pane provides
+**Overview**, **Board**, **Gantt**, and **Calendar** navigation. The center
+shows the selected view; choose an item to see its details in the right pane.
+The selection stays open when switching views. Status, priority, and severity
+use both text and color. On narrow screens the panes stack vertically. Use the
+theme selector to switch between light, dark, and system appearance.
 
 ### Editing and conflicts
 
@@ -333,13 +230,22 @@ Comment text is limited to 64 KiB of UTF-8 per comment
 and displayed as escaped plain text; editing and deleting comments are not
 implemented yet.
 
-Use **Edit item** for a title or description and **Edit planning** for status,
-priority, severity, and planned dates. Editing one does not change the other.
+Use the inline editors in item details, or **Edit item** and **Edit planning**
+for separate forms. Edit the title and description independently of status,
+priority, severity, and planned dates; save other drafts before submitting.
+Editing one section does not change the other.
 Markdown is shown as escaped plain text, not rendered HTML.
 When an edit conflicts with another browser's save, the application retains your
 draft and displays the latest saved fields alongside it. Merge the changes and
 choose **Save reviewed changes**; if the item changed again, review repeats
 instead of overwriting it. Real-time collaborative typing is not implemented.
+If an item is unavailable or a storage error occurs during an edit, the
+returned form retains the submitted draft where possible. Copy it somewhere
+safe before leaving the page; network interruptions cannot guarantee recovery.
+Creation forms also retain submitted drafts after reported storage errors.
+Check whether the item was created before retrying to avoid duplicates.
+Comment and manual-time drafts can be copied from a recovery page if the
+project cannot be displayed. Check for an existing record before retrying.
 
 ### Gantt and calendar
 
@@ -374,14 +280,38 @@ yet. Git snapshots include the time records.
   proxy it to a network, even when individual accounts are enabled.
 - **Authentication:** the default is a temporary shared access code. Individual
   accounts require an explicit private authentication configuration.
-- **One server per project:** content reloads on each page request. Stale edits
-  and board moves are rejected, but the final check and publication are not
-  atomic against external writers. Do not edit project files externally or
-  run multiple preview servers on the same project.
+- **One server per project:** preview servers coordinate using an exclusive
+  project lock. A crash can leave an orphaned lock requiring inspection; see
+  [lock recovery](docs/content-format.md#preview-server-lock).
+  The project directory itself must not be a symbolic link. Ambiguous paths
+  involving symbolic links and `..` are rejected; use an unambiguous path.
+  The lock does not coordinate older binaries, external writers, or distributed
+  hosts. Do not edit project files externally or run other servers on the same
+  project. Stale edits and board moves are rejected, but the final check and
+  publication are not atomic against external writers.
 - **Untrusted attachments:** files are limited to 10 MiB each, served as
   downloads, and not malware-scanned. Treat downloaded files as untrusted.
 - **Explicit backups:** Git backup requires setup. Without it, back up the
-  project directory yourself.
+  project directory yourself. Interrupted or ambiguous backup data stops
+  automatic snapshots and displays a recovery warning until safely resolved; see
+  [Git backup recovery](docs/git-backup.md#failure-recovery).
+  Detected replacement backup stages and source-registry stages are preserved
+  for inspection.
+  Backup and account configuration paths use their actual filesystem locations.
+  Copied snapshot files are synced before publication, but full crash safety
+  is not guaranteed. Restore to a new project directory and validate its
+  content; a separate repository is recommended for resumed backups. See
+  [restore instructions](docs/git-backup.md#restore). Slow storage can delay
+  the final backup during shutdown.
+- **Interrupted writes:** staging entries and locks may require manual
+  inspection. A detected replacement of a staged entry is rejected and left
+  for inspection. Failed project initialization also leaves replaced or
+  nonempty directories for inspection. If cleanup fails, the preview reports
+  a save error rather than treating it as an ordinary validation or conflict
+  response. When it detects interrupted project writes, it displays recovery
+  guidance without exposing filesystem paths. Preserve any staged data and
+  follow the [recovery instructions](docs/content-format.md#interrupted-write-recovery)
+  before removing anything.
 - **Experimental format:** the on-disk format may change before the first
   release. Do not rely on the preview for production data.
 
@@ -403,6 +333,8 @@ the [security policy](SECURITY.md), rather than posting details publicly.
   Contributor Covenant 2.1.
 - [Security policy](SECURITY.md): development risks, supported versions, and
   private vulnerability reporting.
+- [Deployment threat model](docs/deployment-threat-model.md): draft trust
+  boundaries and security requirements for the first release.
 
 ## License
 

@@ -1,5 +1,20 @@
 # FirProject development guide
 
+## Documentation roles
+
+- [README.md](README.md) is for users and interested readers: explain the
+  product, current behavior, safe usage, limitations, and planned features at
+  a high level. Keep its MVP checklist and roadmap aligned with the scope and
+  order below, but do not put detailed development plans or open design
+  decisions there.
+- This file is the detailed development context: retain agreed decisions,
+  unresolved questions, priorities, prerequisites, release gates, and
+  implementation and verification requirements. Update it when those change.
+- At every development stage, update both README.md and AGENTS.md to reflect
+  the stage's results and remaining work, while preserving their distinct
+  user-facing and development-context roles. Never imply unfinished work is
+  complete.
+
 ## Product and decisions
 
 - FirProject is a free, open-source, self-hosted project management tool.
@@ -12,13 +27,20 @@
   preview migration/reset steps and never silently discard data. Follow
   [the compatibility policy](README.md#compatibility-policy), including additive
   versioned contracts, unknown-field preservation, compatibility modes, and
-  cross-version upgrade/rollback and backup/restore release gates. Compatibility
-  must not weaken security or imply security maintenance of every old binary.
+  cross-version upgrade/rollback and backup/restore release gates. New releases
+  must retain existing contracts; older readers must retain newer data in the
+  declared compatible representation even if they cannot expose newer features.
+  Test baseline fixtures and old/new read/write combinations before release.
+  Compatibility must not weaken security or imply security maintenance of every
+  old binary; resolve security and compatibility conflicts before release.
 - Security-first is a mandatory design and development principle. Evaluate
   security implications before implementation, prefer safe defaults and least
   privilege, and never weaken protections for feature speed or convenience.
   This does not imply production readiness; preserve the development-risk
   warnings and follow [the security policy](SECURITY.md) for private reporting.
+- Use [the deployment threat model](docs/deployment-threat-model.md) as a draft
+  security-design input. Independent review and the MVP security gates remain
+  required before network access; the draft does not authorize deployment.
 - The two primary inspirations are [LeafWiki](https://leafwiki.com/)
   ([source](https://github.com/perber/leafwiki)) for its free and open-source
   approach and Git backups, and [Freedcamp](https://freedcamp.com/) for its UI
@@ -27,28 +49,66 @@
   lightweight operation, or intuitive UX.
 - Source code, comments, documentation, and the product UI are in English.
 - Use a hierarchy rather than relying on labels: Project, optional Epic,
-  optional Feature, Task, and recursively nested subtasks. Remove the existing
-  Task List layer before the first release, documenting preview migration
-  requirements; this is planned, not implemented. Projects also have milestones
-  and events. Items can have multiple participants.
+  optional Feature, Task, and recursively nested subtasks. The preview no
+  longer creates or opens Task Lists; preserve legacy projects and follow the
+  documented preview reset instructions. Projects also have milestones and
+  events. Items can have multiple participants.
 - Target project-scoped workspaces, each with Overview, Board, Gantt, and Calendar
-  views, and allow creating projects from the UI. These changes remain planned.
+  views, and allow creating projects from the UI. Project selection and
+  creation remain planned.
 - Prefer a three-pane layout and intuitive in-place editing, color-distinguished
-  fields, and helpful icons with accessible labels. Sidebar navigation need not
-  mirror the content tree; the replacement layout remains to be designed.
+  fields, and helpful icons with accessible labels. The agreed layout places
+  project navigation on the left, the selected view in the center, and item
+  details on the right; further workspace refinement remains planned.
 - Plan discoverable, role-aware settings menus, including project settings.
   After installation, application configuration must be managed through the UI
   rather than CLI commands or manual configuration-file edits. Expose all
   important settings only to authorized roles and enforce permissions on the
   server, not just through menu visibility. This remains a future target;
   current CLI and private configuration-file setup are still required.
-- Agree on roles, personas, responsibilities, and the application/project
-  permission matrix before implementing the settings model. The current
-  editor/viewer roles do not settle the future role design.
+- During installation, create the initial system administrator through local
+  web setup using a one-time code supplied in the terminal. This is planned,
+  not implemented.
+- The agreed initial MVP roles are system administrator, project administrator,
+  and project member with editing access. There is no read-only MVP role.
+  Project administrators can add and remove existing accounts as project
+  members. Only system administrators create, disable, and recover application
+  accounts and assign or revoke system-administrator roles; at least one active
+  system administrator must remain. System administrators and the relevant
+  project administrators can assign and revoke project-administrator roles.
+  System administrators have no automatic application access to projects but
+  can assign themselves;
+  permission changes must be auditable. This is not a confidentiality boundary
+  against a system administrator who can grant their own access. Any active
+  account can create a project and becomes its initial project administrator.
+  Assign a replacement active project administrator before removing, revoking,
+  or disabling the last one; account disabling must enforce this across every
+  affected project. System administrators and the relevant project
+  administrators can manage project Git backups; only system administrators
+  can manage full-system backup/restore. System backups may include project
+  content and separately protected private configuration. Members can read,
+  create, and edit project items, comment, upload attachments, and track their
+  own time. Project administrators manage general project settings and can
+  archive and delete projects. Archived projects remain readable but cannot be
+  changed until restored by a project administrator. Deleted projects first go
+  to recoverable trash; permanent deletion separately requires the project name
+  and confirmation. They remain in trash until a project administrator restores
+  or permanently deletes them. Preserve existing project Git and system backups
+  and warn that they can retain deleted content. System administrators can view
+  system and project audit events; project administrators can view only their
+  own projects' events. Agree on operational recovery details before implementing
+  these workflows.
+  Users may change their own local password with their current password;
+  recovery remains system-administrator-only. The first MVP is a fresh install,
+  with no required preview-data or role migration. Document reset steps and
+  warn operators to preserve needed preview data; never silently delete it.
+  Agree on remaining responsibilities and the application/project permission
+  matrix before implementing the settings model. The current editor/viewer
+  roles remain unchanged for now.
 - Comments and attachments belong to their owning item. Project content should
   remain human-readable, text-based, and organized as files and directories.
   See [the content format](docs/content-format.md).
-- Planning fields apply to projects, epics, features, lists, tasks, milestones,
+- Planning fields apply to projects, epics, features, tasks, milestones,
   and events, not comments or attachments. Status, priority, severity, and
   planned start and finish are optional. Planned dates are separate from task
   deadlines and event timestamps. Preserve existing custom statuses and
@@ -66,44 +126,102 @@
 
 ## Current implementation
 
-- Go 1.25 or newer. `cmd/firproject` provides `init`, `validate`, `show`, and
-  `serve`, plus `generate-password` and `backup-init`.
+- Go 1.25 or newer. `cmd/firproject` provides `init`, `validate`, `show`,
+  `inspect-recovery`, and `serve`, plus `generate-password` and `backup-init`.
   `internal/content` handles the on-disk format and validation;
   `internal/preview` implements the local web preview and embedded assets.
 - The preview can browse and create items, edit titles, descriptions, and
   planning fields, upload and download attachments, and show an interactive
   Kanban board, read-only Gantt timeline, and month calendar. Calendar entries
   distinguish planned ranges, deadlines, milestones, and UTC events.
+  Its initial single-project workspace uses the agreed three-pane layout and
+  stacks panes on narrow screens. Basic title/description and planning editors
+  are available inline or in separate forms; conflicts open the existing
+  reviewed-resubmission form.
   Comments can be created and
   displayed on their owner. Optional local-password and OpenID Connect accounts
   provide project-wide editor/viewer roles; the shared-code mode still uses
   `preview` as the comment author, not an individual identity.
   See [account setup](docs/authentication.md) and [README.md](README.md) for running it and
   current limitations.
+- Projects and epics can contain features; projects, epics, features, and tasks
+  can contain tasks, with recursive subtasks. The preview rejects legacy `lists`
+  directories without modifying them. There is no automatic conversion; see
+  [preview reset](docs/content-format.md#resetting-older-preview-projects).
+  Existing legacy backup snapshots require the older format to inspect; create
+  a separate backup repository for a reset project. Release-level hierarchy
+  and recovery acceptance verification remains required.
 - Time tracking is owner-local `time/<id>/entry.yaml`, with persistent timers
   and manual past-time records. Only one timer per actor per project may run;
   only its author can stop it. Shared-code sessions use the same `preview` actor.
-  Totals cover only the selected item, not descendants. Backups include records.
+  Totals cover only the selected item, not descendants. Notes round-trip exactly
+  through creation and timer stop; previously lost text cannot be recovered
+  automatically. Backups include records.
 - This is **not production-ready**. The preview always binds to loopback,
   even with individual accounts. Without `--auth-file` it uses one temporary
   shared access code. Never expose or proxy either mode to a network.
 - Authentication configuration is private, outside project content, and bound
   to its canonical directory. Changes revoke all sessions. OIDC uses an
   explicitly configured HTTPS issuer and stable subject mappings, not email or
-  profile-based automatic provisioning. Never store credentials in project Git.
+  profile-based automatic provisioning. Authentication paths resolve symlinks
+  before `..` normalization, including on account reload; the final file must
+  not be a symlink and its resolved location is checked against the project.
+  Never store credentials in project Git.
 - Item edits and Kanban moves reject stale revisions, but the final check and publication
   are not atomic against external writers. Do not edit the project externally
-  or use multiple preview servers on the same project concurrently. Preserve
-  Markdown bodies and unrelated metadata when editing.
+  or use older servers concurrently. Current preview servers use a per-project
+  lock; project validation and lock acquisition reject a symbolic-link project
+  root even with trailing separators or `.` components. Project validation,
+  locking, and recovery inspection reject paths whose filesystem target differs
+  from the cleaned path; `serve` checks the original path before converting it
+  to an absolute path. This avoids targeting a different project through a
+  symlink followed by `..`. An orphaned lock requires inspection, and
+  distributed locking is not supported. See
+  [lock recovery](docs/content-format.md#preview-server-lock).
+  Preserve Markdown bodies and unrelated metadata when editing.
 - Text/planning conflicts display the latest values beside retained drafts for
   explicit reviewed resubmission; another concurrent save triggers review again.
+  Their authenticated POST forms also retain submitted drafts when the item
+  cannot be read, is missing, or the save fails. Errors remain visible and
+  logged where appropriate, and retry retains the original revision for
+  conflict checking. Network or browser failure can still lose unsaved drafts.
+- Item creation also retains submitted fields when the project cannot be read,
+  the parent is unavailable, the type is invalid for that parent, or a storage
+  error occurs. A failed response can have an ambiguous outcome; the UI warns
+  users to check for duplicates before retrying. Comment and manual-time drafts
+  are shown on a copy-only recovery page when their save fails or the project
+  cannot be displayed; users must check for existing records before retrying.
 - Optional `--backup-repo` snapshots validated projects into an explicitly
   initialized, separate repository. Saves coalesce on a two-second cadence;
   failures are shown and retried. Credentials stay outside project snapshots.
+  Backup paths resolve symlinks before normalization so initialization cannot
+  target an existing directory merely because lexical cleaning changed the path;
+  source projects are validated before canonicalization.
+  Copied snapshot files are synced before publication; read, write, sync, and
+  close failures stop the snapshot. Copying checks cancellation between reads,
+  but filesystem calls including sync cannot be interrupted by a context.
+  Directory entries and Git's own persistence remain outside this guarantee.
+  Snapshot creation refuses pre-existing backup staging or source-registry
+  staging entries and reports them for manual inspection before binding a
+  source or changing history. The preview distinguishes these entries and
+  invalid or ambiguous pending snapshots with operator recovery guidance,
+  without displaying private paths or raw errors. Recovery remains manual and
+  directory entries are not crash-durable.
+  Backup staging directories and retained previous snapshots are checked
+  against their recorded identity before publication, restoration, and
+  cleanup; detected replacements are preserved and reported as requiring
+  manual recovery. These checks are not atomic against external manipulation.
+  At release, the backup lock checks that its directory was not replaced and
+  reports a failure rather than removing a replacement. Neither this check nor
+  the project lock makes concurrent external lock manipulation safe.
   See [Git backup operations](docs/git-backup.md) for restrictions and recovery.
 - Attachment downloads are forced and limited to 10 MiB per file; they are not
   malware-scanned. Interrupted writes can leave staging entries; inspect them
-  before removal as described in the content format documentation.
+  before removal as described in the content format documentation. Staged
+  item directories and document files are checked against their recorded
+  identity before publication and cleanup; a detected replacement is reported
+  and preserved. These checks are not atomic and do not support external writers
+  or fully crash-safe directory operations.
 
 ## MVP release checklist
 
@@ -112,8 +230,9 @@ a Docker installation path. Retain the existing local-password and OpenID
 Connect modes; additional provider integrations, application-managed TOTP, and
 security-key second factors follow after the MVP.
 
-Keep these release gates synchronized with
-[the README MVP checklist](README.md#mvp-release-checklist). Existing features
+Keep the scope and order of these release gates synchronized with the
+high-level [README MVP checklist](README.md#mvp-release-checklist); detailed
+decisions and implementation gates belong here. Existing features
 also require release-level verification; unchecked gates do not mean every
 underlying capability is missing. The current local-only restrictions remain
 until the applicable security gates are completed and reviewed.
@@ -163,11 +282,27 @@ contracts as these features are added.
 
 ## Remaining work
 
-Keep this checklist's scope and order synchronized with
-[the README roadmap](README.md#planned-features). First-release foundations and
-delivery come first, followed by capabilities built on the MVP. The MVP release
-gates above define the minimum scope; security-first and compatibility apply
-to every item.
+Keep this checklist's scope and order reflected in the high-level
+[README roadmap](README.md#planned-features). The MVP release gates above
+define the minimum scope; security-first and compatibility apply to every
+item. Prioritize the first ten MVP release gates by importance and prerequisites,
+including decisions that need user input:
+
+1. **Permissions and foundations:** agree on the remaining permission matrix;
+   protect single-server ownership through shutdown; strengthen write and
+   directory durability and safe interrupted-write recovery; verify
+   backup/restore and existing features.
+2. **First-release data model:** verify the Task List removal and documented
+   preview reset, then define and validate the first-release compatibility baseline.
+3. **Further decisions:** agree on remaining recovery and backup/restore scope
+   before implementing features that depend on them.
+4. **MVP implementation and security:** build the project workspace, account
+   and settings UI, backups, audit/operations capabilities, and reviewed network
+   security on those foundations. Complete security gates before network access.
+5. **MVP delivery:** validate Docker deployment, recovery, compatibility, and
+   release automation; complete acceptance checks before publishing.
+6. **Post-MVP:** build the remaining advanced features and integrations on the
+   compatible first-release contracts.
 
 - [ ] Agree on roles and personas, their responsibilities, and the permission
   matrix for application-wide and project-specific actions and settings.
@@ -176,20 +311,24 @@ to every item.
   breaking changes after that release.
 - [ ] Define the deployment threat model and obtain an independent review to
   guide authentication, trust boundaries, and network protections.
-- [ ] Remove Task List as a separate item type before the first release; keep
-  tasks and recursively nested subtasks, documenting preview migration steps.
+- [ ] Complete release-level verification of the Task List removal and preview
+  reset, including tasks and recursively nested subtasks.
 - [ ] Enforce a single authoritative server per project. External editing while
   serving remains unsupported.
 - [ ] Make writes crash-safe and coordinated, including multi-file operations,
   interrupted-write recovery, and explicit disk-full/error handling.
 - [ ] Version content formats and migrations, preserve unknown fields, and test
   backward/forward compatibility, upgrades, backup/restore, and rollback.
-- [ ] Design a clear three-pane layout and explore navigation alternatives to
-  the sidebar tree before implementing the redesigned workspace.
+- [ ] Refine and validate the three-pane workspace and its navigation beyond
+  the initial single-project preview.
 - [ ] Organize workspaces around individual projects, each with its own Overview,
   Board, Gantt, and Calendar views.
 - [ ] Allow creating new projects from the UI, with role-based authorization
   and safe filesystem isolation.
+- [ ] Allow project administrators to archive and restore projects, move them to
+  recoverable trash until manually restored or deleted, and permanently delete
+  them with confirmation; retain existing backups and agree on operational
+  recovery details.
 - [ ] Add discoverable, role-aware application and project settings menus,
   enforcing the agreed permissions on the server as well as in the UI.
 - [ ] Add operator-friendly account provisioning, administration, and password
@@ -255,8 +394,8 @@ to every item.
 - [ ] Add a versioned public API and webhooks with scoped permissions and safe
   outbound-request controls, including protection against internal-network access.
 
-These are planned changes, not implemented behavior. Task lists and the current
-navigation remain available until their first-release replacements are ready.
+These are planned changes, not implemented behavior. The current single-project
+navigation remains available until its first-release replacement is ready.
 Releases and container images must retain the experimental, local-only, and
 non-production warnings while those limitations remain.
 
@@ -264,6 +403,17 @@ non-production warnings while those limitations remain.
 
 - Read existing code and tests before changes; keep changes focused and update
   related documentation. Preserve existing project data and surface errors.
+- Failed project initialization only removes an empty directory when its
+  identity still matches the recorded directory. Identity checks are not atomic;
+  concurrent filesystem changes remain unsupported.
+- Backup source-registry staging files are checked for replacement before
+  publication and cleanup; detected replacements require manual recovery.
+- Backup restore regression tests cover continued edits and timer use in an
+  isolated restored project, old-source binding rejection, and a fresh backup.
+- Content write cleanup failures retain both causes and require recovery;
+  preview handlers must prioritize that condition over ordinary user errors.
+- Interrupted content writes show path-free recovery guidance in the preview;
+  supported edit, creation, comment, and manual-time drafts remain available.
 - Include security considerations in design, implementation, and verification.
   Keep security reports and sensitive reproduction details out of public issues
   and contributions; use the reporting process in [SECURITY.md](SECURITY.md).

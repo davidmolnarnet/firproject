@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -88,9 +89,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	if len(args) != 2 || (args[0] != "validate" && args[0] != "show") {
-		fmt.Fprintln(stderr, "usage: firproject <validate|show|serve> <project-directory> | firproject init <new-directory> <project-id> <title> | firproject generate-password")
+	if len(args) != 2 || (args[0] != "validate" && args[0] != "show" && args[0] != "inspect-recovery") {
+		fmt.Fprintln(stderr, "usage: firproject <validate|show|inspect-recovery|serve> <project-directory> | firproject init <new-directory> <project-id> <title> | firproject generate-password")
 		return 2
+	}
+	if args[0] == "inspect-recovery" {
+		inspection, err := content.InspectRecovery(args[1])
+		if err != nil {
+			fmt.Fprintf(stderr, "recovery inspection failed: %v\n", err)
+			return 1
+		}
+		if err := writeRecoveryInspection(stdout, inspection); err != nil {
+			fmt.Fprintf(stderr, "output failed: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 	document, err := content.LoadProject(args[1])
 	if err != nil {
@@ -111,7 +124,34 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func serveWithOptions(root, authFile, backupRepo string, port int, stdout, stderr io.Writer) int {
+func writeRecoveryInspection(out io.Writer, inspection content.RecoveryInspection) error {
+	if _, err := fmt.Fprintln(out, "Read-only inspection; paths are relative to the project directory."); err != nil {
+		return err
+	}
+	if inspection.LockPresent {
+		if _, err := fmt.Fprintf(out, "Project lock present: %q\n", content.ProjectLockName); err != nil {
+			return err
+		}
+	}
+	for _, stage := range inspection.Stages {
+		if _, err := fmt.Fprintf(out, "Possible interrupted write: %q\n", stage); err != nil {
+			return err
+		}
+	}
+	if !inspection.LockPresent && len(inspection.Stages) == 0 {
+		if _, err := fmt.Fprintln(out, "No project lock or possible interrupted writes found."); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintln(out, "A lock or stage may be in use; stop and verify all servers before recovery. Project symlinks were not followed. This is not project validation.")
+	return err
+}
+
+func serveWithOptions(root, authFile, backupRepo string, port int, stdout, stderr io.Writer) (exitCode int) {
+	if _, err := content.LoadProject(root); err != nil {
+		fmt.Fprintf(stderr, "load project: %v\n", err)
+		return 1
+	}
 	root, err := filepath.Abs(root)
 	if err != nil {
 		fmt.Fprintf(stderr, "resolve project directory: %v\n", err)
@@ -128,6 +168,17 @@ func serveWithOptions(root, authFile, backupRepo string, port int, stdout, stder
 			return 2
 		}
 	}
+	projectLock, err := content.AcquireProjectLock(root)
+	if err != nil {
+		fmt.Fprintf(stderr, "lock project: %v\n", err)
+		return 1
+	}
+	defer func() {
+		if err := projectLock.Close(); err != nil {
+			fmt.Fprintf(stderr, "unlock project: %v\n", err)
+			exitCode = 1
+		}
+	}()
 	listener, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
 	if err != nil {
 		fmt.Fprintf(stderr, "start preview listener: %v\n", err)
@@ -158,7 +209,11 @@ func serveWithOptions(root, authFile, backupRepo string, port int, stdout, stder
 			fmt.Fprintf(stderr, "configure Git backup: %v\n", err)
 			return 1
 		}
-		defer stopBackup()
+		defer func() {
+			if stopBackup() != nil {
+				exitCode = 1
+			}
+		}()
 	}
 	message := "Individual accounts enabled; no shared access code.\n"
 	if authFile == "" {
@@ -168,8 +223,9 @@ func serveWithOptions(root, authFile, backupRepo string, port int, stdout, stder
 		fmt.Fprintf(stderr, "write preview information: %v\n", err)
 		return 1
 	}
+	requests := &drainingHandler{handler: handler}
 	server := &http.Server{
-		Handler:           handler,
+		Handler:           requests,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -191,14 +247,47 @@ func serveWithOptions(root, authFile, backupRepo string, port int, stdout, stder
 			if err := server.Close(); err != nil {
 				logger.Printf("close preview: %v", err)
 			}
+			logger.Print("waiting for in-flight requests before final backup and project unlock")
 		}
 	}()
 	serveErr := server.Serve(listener)
 	close(serveDone)
 	<-shutdownDone
+	requests.stop()
+	requests.wait()
 	if serveErr != nil && serveErr != http.ErrServerClosed {
 		fmt.Fprintf(stderr, "preview server: %v\n", serveErr)
 		return 1
 	}
 	return 0
+}
+
+type drainingHandler struct {
+	handler  http.Handler
+	mu       sync.Mutex
+	stopping bool
+	active   sync.WaitGroup
+}
+
+func (h *drainingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	if h.stopping {
+		h.mu.Unlock()
+		http.Error(w, "Server is shutting down.", http.StatusServiceUnavailable)
+		return
+	}
+	h.active.Add(1)
+	h.mu.Unlock()
+	defer h.active.Done()
+	h.handler.ServeHTTP(w, r)
+}
+
+func (h *drainingHandler) stop() {
+	h.mu.Lock()
+	h.stopping = true
+	h.mu.Unlock()
+}
+
+func (h *drainingHandler) wait() {
+	h.active.Wait()
 }

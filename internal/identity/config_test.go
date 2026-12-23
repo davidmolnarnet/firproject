@@ -171,6 +171,49 @@ func TestAuthenticationConfigIsolation(t *testing.T) {
 	}
 }
 
+func TestAuthenticationConfigUsesActualPathThroughSymlinkParent(t *testing.T) {
+	path, root, config, _ := testConfig(t)
+	parent := filepath.Dir(path)
+	child := filepath.Join(root, "child")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(child, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	writeConfig(t, path, config)
+	writeConfig(t, filepath.Join(root, "accounts.json"), config)
+	ambiguous := link + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "accounts.json"
+	if _, err := Load(ambiguous, root); err == nil || !strings.Contains(err.Error(), "outside the project") {
+		t.Fatalf("authentication file inside the project was not rejected: %v", err)
+	}
+}
+
+func TestAuthenticationConfigDoesNotLoadCleanedPath(t *testing.T) {
+	path, root, config, _ := testConfig(t)
+	parent := filepath.Dir(path)
+	other := t.TempDir()
+	if err := os.Mkdir(filepath.Join(other, "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(filepath.Join(other, "child"), link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	writeConfig(t, path, config)
+	config.Users[0].ID = "actual-editor"
+	writeConfig(t, filepath.Join(other, "accounts.json"), config)
+	ambiguous := link + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "accounts.json"
+	loaded, err := Load(ambiguous, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Users[0].ID != "actual-editor" {
+		t.Fatalf("loaded the wrong authentication file: %q", loaded.Users[0].ID)
+	}
+}
+
 func TestGeneratedPasswordInteroperability(t *testing.T) {
 	password, hash, err := GeneratePassword()
 	if err != nil {

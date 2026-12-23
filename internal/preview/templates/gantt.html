@@ -11,7 +11,7 @@
         <svg class="gantt-axis" viewBox="0 0 720 32" aria-hidden="true">{{range .Gantt.Ticks}}<text x="{{.X}}" y="20" text-anchor="{{.Anchor}}">{{.Date}}</text>{{end}}</svg>
       </th></tr></thead>
       <tbody>{{range .Gantt.Rows}}<tr>
-        <th scope="row"><a class="gantt-item" href="/?id={{.ID}}"><span class="tree-icon type-{{.Type}}">{{template "icon" .Type}}</span><span>{{.Title}}<small>{{if .Path}}{{.Path}} / {{end}}{{.Type}}</small></span></a></th>
+        <th scope="row"><a class="gantt-item{{if and $.HasSelection (eq .ID $.Selected.ID)}} is-selected{{end}}" href="{{workspaceURL "gantt" .ID ""}}#item-details"{{if and $.HasSelection (eq .ID $.Selected.ID)}} aria-current="true"{{end}}><span class="tree-icon type-{{.Type}}">{{template "icon" .Type}}</span><span>{{.Title}}<small>{{if .Path}}{{.Path}} / {{end}}{{.Type}}</small></span></a></th>
         <td>{{if .PlannedStart}}{{.PlannedStart}}{{else}}Not set{{end}}</td>
         <td>{{if .PlannedFinish}}{{.PlannedFinish}}{{else}}Not set{{end}}</td>
         <td>{{if .Scheduled}}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -16,9 +17,15 @@ type accountsContextKey struct{}
 
 // NewWithAccounts enables operator-managed identities without enabling network access.
 func NewWithAccounts(ctx context.Context, root, host, configPath string, logger *log.Logger) (*Server, error) {
-	configPath, err := filepath.Abs(configPath)
-	if err != nil {
-		return nil, fmt.Errorf("resolve authentication file: %w", err)
+	if !filepath.IsAbs(configPath) {
+		if filepath.VolumeName(configPath) != "" || (len(configPath) > 0 && os.IsPathSeparator(configPath[0])) {
+			return nil, fmt.Errorf("authentication file path must not be drive-relative or root-relative")
+		}
+		directory, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("resolve authentication file: %w", err)
+		}
+		configPath = directory + string(os.PathSeparator) + configPath
 	}
 	config, err := identity.Load(configPath, root)
 	if err != nil {

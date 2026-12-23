@@ -1,10 +1,8 @@
 package preview
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -119,22 +117,28 @@ func (s *Server) trackTime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PostForm.Get("id")
+	view, month, err := workspaceContext(r.PostForm)
+	if err != nil {
+		http.Error(w, "Invalid workspace context", http.StatusBadRequest)
+		return
+	}
 	input := timeInput{
 		Started: r.PostForm.Get("started"), Finished: r.PostForm.Get("finished"), Notes: r.PostForm.Get("notes"),
 	}
 	action, now := r.PostForm.Get("action"), time.Now()
+	draft := pageData{CSRF: current.csrf, Theme: currentTheme(r), View: view, Month: month, TimeInput: input}
+	if action == "manual" {
+		draft.DraftKind = "time"
+	}
 	var start, finish time.Time
-	var err error
 	if action == "manual" {
 		start, err = parseManualTime(input.Started)
 		if err == nil {
 			finish, err = parseManualTime(input.Finished)
 		}
 		if err != nil {
-			s.projectPage(w, r, id, pageData{
-				CSRF: current.csrf, Theme: currentTheme(r), TimeInput: input,
-				TimeError: "Enter a valid start and finish in UTC.",
-			}, http.StatusBadRequest)
+			draft.TimeError = "Enter a valid start and finish in UTC."
+			s.projectPage(w, r, id, draft, http.StatusBadRequest)
 			return
 		}
 	}
@@ -152,26 +156,31 @@ func (s *Server) trackTime(w http.ResponseWriter, r *http.Request) {
 	s.contentMu.Unlock()
 	status := http.StatusBadRequest
 	switch {
-	case errors.Is(err, content.ErrItemNotFound):
-		http.NotFound(w, r)
+	case isSafeContentError(err, content.ErrItemNotFound):
+		if !s.renderRecoveryDraft(w, id, draft, http.StatusNotFound, "The item was not found.") {
+			http.NotFound(w, r)
+		}
 		return
-	case errors.Is(err, content.ErrTimeForbidden):
+	case isSafeContentError(err, content.ErrTimeForbidden):
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
-	case errors.Is(err, content.ErrConflict):
+	case isSafeContentError(err, content.ErrConflict):
 		status = http.StatusConflict
-	case errors.Is(err, content.ErrTimerRunning):
+	case isSafeContentError(err, content.ErrTimerRunning):
 		status = http.StatusConflict
-	case errors.Is(err, content.ErrInvalidItem):
+	case isSafeContentError(err, content.ErrInvalidItem):
 	case err != nil:
-		s.internalError(w, "save tracked time", err)
+		if draft.DraftKind == "time" {
+			s.log.Printf("save tracked time: %v", err)
+			s.renderRecoveryDraft(w, id, draft, http.StatusInternalServerError, contentErrorNotice(err, "The save could not be confirmed. Check the server output."))
+		} else {
+			s.internalError(w, "save tracked time", err)
+		}
 		return
 	default:
-		http.Redirect(w, r, "/?id="+url.QueryEscape(id)+"#time-tracking", http.StatusSeeOther)
+		http.Redirect(w, r, workspaceURL(view, id, month)+"#time-tracking", http.StatusSeeOther)
 		return
 	}
-	s.projectPage(w, r, id, pageData{
-		CSRF: current.csrf, Theme: currentTheme(r), TimeInput: input,
-		TimeError: strings.TrimPrefix(err.Error(), content.ErrInvalidItem.Error()+": "),
-	}, status)
+	draft.TimeError = strings.TrimPrefix(err.Error(), content.ErrInvalidItem.Error()+": ")
+	s.projectPage(w, r, id, draft, status)
 }

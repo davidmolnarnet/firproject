@@ -22,6 +22,12 @@ import (
 
 const markerName = "fir-backup.json"
 
+// ErrRecoveryRequired indicates that backup data needs operator review.
+var ErrRecoveryRequired = errors.New("backup requires manual recovery")
+
+// ErrInterruptedBackup indicates that recovery entries need operator review.
+var ErrInterruptedBackup = fmt.Errorf("%w: possible interrupted backup", ErrRecoveryRequired)
+
 var scpRemote = regexp.MustCompile(`^([A-Za-z0-9._-]+@)?[A-Za-z0-9][A-Za-z0-9.-]*:[^[:space:]]+$`)
 
 type Store struct {
@@ -50,7 +56,11 @@ func Init(ctx context.Context, directory string) (err error) {
 
 // Open never initializes repositories or discovers one in an ancestor directory.
 func Open(ctx context.Context, directory, source string) (*Store, error) {
-	directory, err := canonical(directory)
+	project, err := content.LoadProject(source)
+	if err != nil {
+		return nil, fmt.Errorf("validate source project: %w", err)
+	}
+	directory, err = canonical(directory)
 	if err != nil {
 		return nil, fmt.Errorf("resolve backup directory: %w", err)
 	}
@@ -64,10 +74,6 @@ func Open(ctx context.Context, directory, source string) (*Store, error) {
 	if err := checkRepository(ctx, directory); err != nil {
 		return nil, err
 	}
-	project, err := content.LoadProject(source)
-	if err != nil {
-		return nil, fmt.Errorf("validate source project: %w", err)
-	}
 	return &Store{directory: directory, source: source, id: project.ID}, nil
 }
 
@@ -78,34 +84,66 @@ func (s *Store) Snapshot(ctx context.Context, sourceLock sync.Locker) (err error
 	if err := os.Mkdir(lock, 0o700); err != nil {
 		return fmt.Errorf("backup repository is busy or its lock needs inspection: %w", err)
 	}
+	lockInfo, err := os.Lstat(lock)
+	if err != nil {
+		return fmt.Errorf("inspect created backup lock; lock needs inspection: %w", err)
+	}
+	if !lockInfo.IsDir() {
+		return fmt.Errorf("created backup lock was replaced; lock needs inspection")
+	}
 	defer func() {
-		if cleanupErr := os.Remove(lock); cleanupErr != nil {
-			err = errors.Join(err, fmt.Errorf("release backup lock: %w", cleanupErr))
+		info, inspectErr := os.Lstat(lock)
+		if inspectErr != nil {
+			err = errors.Join(err, fmt.Errorf("inspect backup lock before release: %w", inspectErr))
+		} else if !info.IsDir() || !os.SameFile(info, lockInfo) {
+			err = errors.Join(err, fmt.Errorf("backup lock was replaced; inspect it before removal"))
+		} else if removeErr := os.Remove(lock); removeErr != nil {
+			err = errors.Join(err, fmt.Errorf("release backup lock: %w", removeErr))
 		}
 	}()
 	if err := checkRepository(ctx, s.directory); err != nil {
+		return err
+	}
+	if err := checkInterruptedBackup(s.directory); err != nil {
 		return err
 	}
 	if err := s.bindSource(); err != nil {
 		return err
 	}
 	target := filepath.Join("projects", s.id)
-	staged, err := runGit(ctx, s.directory, "diff", "--cached", "--name-only", "-z")
+	staged, err := runGit(ctx, s.directory, "diff", "--cached", "--no-renames", "--name-only", "-z")
 	if err != nil {
 		return err
 	}
+	hasPending := false
 	for _, path := range strings.Split(strings.TrimSuffix(staged, "\x00"), "\x00") {
 		if path != "" && path != markerName && !strings.HasPrefix(path, filepath.ToSlash(target)+"/") {
 			return fmt.Errorf("backup index contains unrelated staged files; inspect it before retrying")
 		}
+		if strings.HasPrefix(path, filepath.ToSlash(target)+"/") {
+			hasPending = true
+		}
+	}
+	if err := s.commitPendingSnapshot(ctx, target, hasPending); err != nil {
+		return err
 	}
 	stage, err := os.MkdirTemp(filepath.Join(s.directory, ".git"), "fir-stage-")
 	if err != nil {
 		return fmt.Errorf("create backup stage: %w", err)
 	}
+	stageInfo, err := os.Lstat(stage)
+	if err != nil {
+		return fmt.Errorf("%w: inspect created backup stage before recovery: %w", ErrInterruptedBackup, err)
+	}
+	if !stageInfo.IsDir() {
+		return fmt.Errorf("%w: created backup stage was replaced; inspect it before recovery", ErrInterruptedBackup)
+	}
+	stagePublished := false
 	defer func() {
-		if cleanupErr := os.RemoveAll(stage); cleanupErr != nil {
-			err = errors.Join(err, fmt.Errorf("remove backup stage: %w", cleanupErr))
+		if !stagePublished {
+			if cleanupErr := removeOwnedBackupStage(stage, stageInfo); cleanupErr != nil {
+				err = errors.Join(err, fmt.Errorf("remove backup stage: %w", cleanupErr))
+			}
 		}
 	}()
 	if err := func() error {
@@ -118,7 +156,13 @@ func (s *Store) Snapshot(ctx context.Context, sourceLock sync.Locker) (err error
 		if project.ID != s.id {
 			return fmt.Errorf("project ID changed; restart and review backup configuration")
 		}
+		if err := checkBackupStage(stage, stageInfo); err != nil {
+			return err
+		}
 		if err := copyProject(ctx, s.source, stage); err != nil {
+			return err
+		}
+		if err := checkBackupStage(stage, stageInfo); err != nil {
 			return err
 		}
 		if _, err := content.LoadProject(stage); err != nil {
@@ -131,29 +175,48 @@ func (s *Store) Snapshot(ctx context.Context, sourceLock sync.Locker) (err error
 	if err := os.MkdirAll(filepath.Join(s.directory, "projects"), 0o700); err != nil {
 		return fmt.Errorf("create backup projects directory: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	destination := filepath.Join(s.directory, target)
 	previous := stage + "-previous"
+	if _, err := os.Lstat(previous); err == nil {
+		return fmt.Errorf("%w: previous backup stage already exists; inspect it before recovery", ErrInterruptedBackup)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect previous backup stage: %w", err)
+	}
+	if err := checkBackupStage(stage, stageInfo); err != nil {
+		return err
+	}
 	hadPrevious := false
-	if _, err := os.Lstat(destination); err == nil {
+	var previousInfo os.FileInfo
+	if previousInfo, err = os.Lstat(destination); err == nil {
 		if err := os.Rename(destination, previous); err != nil {
 			return fmt.Errorf("retain previous snapshot: %w", err)
 		}
 		hadPrevious = true
+		if err := checkBackupStage(previous, previousInfo); err != nil {
+			return err
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect previous snapshot: %w", err)
 	}
 	if err := os.Rename(stage, destination); err != nil {
 		if hadPrevious {
+			if checkErr := checkBackupStage(previous, previousInfo); checkErr != nil {
+				return errors.Join(fmt.Errorf("publish backup snapshot: %w", err), checkErr)
+			}
 			if restoreErr := os.Rename(previous, destination); restoreErr != nil {
-				return errors.Join(err, fmt.Errorf("restore previous snapshot: %w", restoreErr))
+				return errors.Join(fmt.Errorf("publish backup snapshot: %w", err), fmt.Errorf("restore previous snapshot: %w", restoreErr))
 			}
 		}
 		return fmt.Errorf("publish backup snapshot: %w", err)
 	}
+	stagePublished = true
 	// Committed history remains intact even if staging or committing now fails.
 	if hadPrevious {
 		defer func() {
-			if cleanupErr := os.RemoveAll(previous); cleanupErr != nil {
+			if cleanupErr := removeOwnedBackupStage(previous, previousInfo); cleanupErr != nil {
 				err = errors.Join(err, fmt.Errorf("remove previous working snapshot: %w", cleanupErr))
 			}
 		}()
@@ -189,6 +252,84 @@ func (s *Store) Snapshot(ctx context.Context, sourceLock sync.Locker) (err error
 	}
 	if _, err := runGit(ctx, s.directory, "push", "--porcelain", "--", "origin", "HEAD:refs/heads/main"); err != nil {
 		return fmt.Errorf("remote push failed; local history is safe; check credentials, connectivity, and remote history: %w", err)
+	}
+	return nil
+}
+
+func checkBackupStage(path string, expected os.FileInfo) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("%w: inspect backup stage before recovery: %w", ErrInterruptedBackup, err)
+	}
+	if !info.IsDir() || !os.SameFile(info, expected) {
+		return fmt.Errorf("%w: backup stage was replaced; inspect it before recovery", ErrInterruptedBackup)
+	}
+	return nil
+}
+
+func removeOwnedBackupStage(path string, expected os.FileInfo) error {
+	if err := checkBackupStage(path, expected); err != nil {
+		return err
+	}
+	return os.RemoveAll(path)
+}
+
+func checkInterruptedBackup(directory string) error {
+	entries, err := os.ReadDir(filepath.Join(directory, ".git"))
+	if err != nil {
+		return fmt.Errorf("inspect backup recovery entries: %w", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, "fir-stage-") || strings.HasPrefix(name, "fir-sources-") {
+			return fmt.Errorf("%w at %q; stop backup writers and inspect and preserve the entry before recovery", ErrInterruptedBackup, filepath.Join(".git", name))
+		}
+	}
+	return nil
+}
+
+func (s *Store) commitPendingSnapshot(ctx context.Context, target string, staged bool) error {
+	destination := filepath.Join(s.directory, target)
+	if _, err := os.Lstat(destination); err == nil {
+		project, err := content.LoadProject(destination)
+		if err != nil {
+			return fmt.Errorf("%w: validate pending backup snapshot before retrying: %w", ErrRecoveryRequired, err)
+		}
+		if project.ID != s.id {
+			return fmt.Errorf("%w: pending backup snapshot has a different project ID; inspect it before retrying", ErrRecoveryRequired)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect pending backup snapshot: %w", err)
+	}
+	gitPath := filepath.ToSlash(target)
+	unstaged, err := runGit(ctx, s.directory, "diff", "--no-renames", "--name-only", "-z", "--", gitPath)
+	if err != nil {
+		return err
+	}
+	untracked, err := runGit(ctx, s.directory, "ls-files", "--others", "-z", "--", gitPath)
+	if err != nil {
+		return err
+	}
+	if !staged && unstaged == "" && untracked == "" {
+		return nil
+	}
+	if staged && (unstaged != "" || untracked != "") {
+		return fmt.Errorf("%w: pending backup snapshot has both staged and unstaged content; stop backup writers and inspect both before retrying", ErrRecoveryRequired)
+	}
+	if _, err := os.Lstat(destination); err != nil {
+		return fmt.Errorf("%w: inspect pending backup snapshot before retrying: %w", ErrRecoveryRequired, err)
+	}
+	if _, err := runGit(ctx, s.directory, "add", "--force", "--", markerName, gitPath); err != nil {
+		return err
+	}
+	changes, err := runGit(ctx, s.directory, "diff", "--cached", "--no-renames", "--name-only", "-z")
+	if err != nil {
+		return err
+	}
+	if changes != "" {
+		if _, err := runGit(ctx, s.directory, "commit", "-m", "Back up project "+s.id); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -281,15 +422,61 @@ func (s *Store) bindSource() error {
 	if err != nil {
 		return fmt.Errorf("stage backup source registry: %w", err)
 	}
+	return publishBackupSourceRegistry(stage, path, encoded)
+}
+
+func publishBackupSourceRegistry(stage *os.File, path string, encoded []byte) (err error) {
+	stageInfo, err := stage.Stat()
+	if err != nil {
+		return errors.Join(fmt.Errorf("%w: inspect backup source registry stage before recovery: %w", ErrInterruptedBackup, err), stage.Close())
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			if cleanupErr := removeOwnedRegistryStage(stage.Name(), stageInfo); cleanupErr != nil {
+				err = errors.Join(err, fmt.Errorf("remove backup source registry stage: %w", cleanupErr))
+			}
+		}
+	}()
 	_, writeErr := stage.Write(encoded)
+	var syncErr error
+	if writeErr == nil {
+		if err := stage.Sync(); err != nil {
+			syncErr = fmt.Errorf("sync backup source registry: %w", err)
+		}
+	}
 	closeErr := stage.Close()
-	if writeErr != nil || closeErr != nil {
-		cleanupErr := os.Remove(stage.Name())
-		return fmt.Errorf("write backup source registry: %w", errors.Join(writeErr, closeErr, cleanupErr))
+	if writeErr != nil || syncErr != nil || closeErr != nil {
+		return fmt.Errorf("write backup source registry: %w", errors.Join(writeErr, syncErr, closeErr))
+	}
+	if err := checkRegistryStage(stage.Name(), stageInfo); err != nil {
+		cleanup = false
+		return err
 	}
 	if err := os.Rename(stage.Name(), path); err != nil {
-		cleanupErr := os.Remove(stage.Name())
-		return fmt.Errorf("publish backup source registry: %w", errors.Join(err, cleanupErr))
+		return fmt.Errorf("publish backup source registry: %w", err)
+	}
+	cleanup = false
+	return nil
+}
+
+func checkRegistryStage(path string, expected os.FileInfo) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("%w: inspect backup source registry stage before recovery: %w", ErrInterruptedBackup, err)
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(info, expected) {
+		return fmt.Errorf("%w: backup source registry stage was replaced; inspect it before recovery", ErrInterruptedBackup)
+	}
+	return nil
+}
+
+func removeOwnedRegistryStage(path string, expected os.FileInfo) error {
+	if err := checkRegistryStage(path, expected); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("%w: remove backup source registry stage: %w", ErrInterruptedBackup, err)
 	}
 	return nil
 }
@@ -314,6 +501,19 @@ func copyProject(ctx context.Context, source, destination string) error {
 		if entry.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("symbolic links are not allowed in backup source")
 		}
+		if relative == content.ProjectLockName {
+			if !entry.IsDir() {
+				return fmt.Errorf("project server lock must be an empty directory")
+			}
+			contents, err := os.ReadDir(path)
+			if err != nil {
+				return fmt.Errorf("inspect project server lock: %w", err)
+			}
+			if len(contents) != 0 {
+				return fmt.Errorf("project server lock must be an empty directory")
+			}
+			return filepath.SkipDir
+		}
 		if entry.IsDir() {
 			return os.MkdirAll(filepath.Join(destination, relative), 0o700)
 		}
@@ -326,19 +526,45 @@ func copyProject(ctx context.Context, source, destination string) error {
 		}
 		target, err := os.OpenFile(filepath.Join(destination, relative), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
-			file.Close()
-			return fmt.Errorf("create snapshot file: %w", err)
+			return fmt.Errorf("create snapshot file: %w", errors.Join(err, file.Close()))
 		}
-		size, copyErr := io.Copy(target, io.LimitReader(file, content.MaxAttachmentSize+1))
-		sourceErr, targetErr := file.Close(), target.Close()
-		if copyErr != nil || sourceErr != nil || targetErr != nil {
-			return fmt.Errorf("copy snapshot file: %w", errors.Join(copyErr, sourceErr, targetErr))
-		}
-		if size > content.MaxAttachmentSize {
-			return fmt.Errorf("backup file exceeds content size limit")
+		if err := copySnapshotFile(ctx, file, target); err != nil {
+			return fmt.Errorf("copy snapshot file: %w", err)
 		}
 		return nil
 	})
+}
+
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
+}
+
+func copySnapshotFile(ctx context.Context, source io.ReadCloser, target interface {
+	io.Writer
+	Sync() error
+	Close() error
+}) error {
+	size, copyErr := io.Copy(target, contextReader{ctx: ctx, reader: io.LimitReader(source, content.MaxAttachmentSize+1)})
+	if copyErr == nil && size > content.MaxAttachmentSize {
+		copyErr = fmt.Errorf("backup file exceeds content size limit")
+	}
+	sourceErr := source.Close()
+	var syncErr error
+	if copyErr == nil && sourceErr == nil && ctx.Err() == nil {
+		if err := target.Sync(); err != nil {
+			syncErr = fmt.Errorf("sync snapshot file: %w", err)
+		}
+	}
+	closeErr := target.Close()
+	return errors.Join(copyErr, sourceErr, syncErr, closeErr, ctx.Err())
 }
 
 func safeRemote(value string) bool {
@@ -365,11 +591,11 @@ func safeRemote(value string) bool {
 }
 
 func canonical(path string) (string, error) {
-	absolute, err := filepath.Abs(path)
+	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(absolute)
+	return filepath.Abs(resolved)
 }
 
 func within(parent, child string) bool {

@@ -4,14 +4,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in · Fir Project</title>
+  <title>Sign in · FirProject</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body class="login-page">
   <main class="login-card">
     <div class="brand"><span class="brand-mark">{{template "icon" "project"}}</span><span>fir<span class="brand-light">project</span></span></div>
     <p class="eyebrow">LOCAL PREVIEW</p>
-    <h1>Welcome to Fir Project</h1>
+    <h1>Welcome to FirProject</h1>
     <p class="muted">{{if .Accounts}}Sign in with an account provided by the project operator.{{else}}Enter the temporary access code shown in your terminal.{{end}}</p>
     {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
     {{if or (not .Accounts) .Local}}<form method="post" action="/login">

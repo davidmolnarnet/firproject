@@ -115,12 +115,11 @@ func AddAttachment(projectRoot, ownerID, filename string, source io.Reader) (id 
 			return fmt.Errorf("create attachment data: %w", err)
 		}
 		written, copyErr := io.Copy(data, io.LimitReader(source, MaxAttachmentSize+1))
-		closeErr := data.Close()
-		if copyErr != nil || closeErr != nil {
-			return fmt.Errorf("write attachment: %w", errors.Join(copyErr, closeErr))
+		if copyErr == nil && written > MaxAttachmentSize {
+			copyErr = ErrAttachmentTooLarge
 		}
-		if written > MaxAttachmentSize {
-			return ErrAttachmentTooLarge
+		if err := finishWrite(data, copyErr); err != nil {
+			return fmt.Errorf("write attachment: %w", err)
 		}
 		if err := writeNewFile(itemRoot, filepath.Join(stage, "attachment.md"), document); err != nil {
 			return fmt.Errorf("write attachment metadata: %w", err)

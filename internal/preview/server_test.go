@@ -2,6 +2,7 @@ package preview
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -14,11 +15,45 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/davidmolnarnet/firproject/internal/content"
 )
 
 const testCode = "a-long-random-looking-test-code-1234567890"
 
 var csrfPattern = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
+
+func TestContentErrorsNeedingRecoveryAreNotUserErrors(t *testing.T) {
+	for _, target := range []error{content.ErrConflict, content.ErrInvalidItem, content.ErrItemNotFound, content.ErrAttachmentTooLarge} {
+		if !isSafeContentError(target, target) {
+			t.Errorf("ordinary error %v was not recognized", target)
+		}
+		combined := errors.Join(target, content.ErrWriteRecoveryRequired)
+		if isSafeContentError(combined, target) {
+			t.Errorf("recovery-required error %v was treated as an ordinary user error", target)
+		}
+		if got := contentErrorNotice(combined, "ordinary error"); got != writeRecoveryNotice {
+			t.Errorf("recovery-required error %v got notice %q", target, got)
+		}
+	}
+	if got := contentErrorNotice(content.ErrConflict, "ordinary error"); got != "ordinary error" {
+		t.Errorf("ordinary error got notice %q", got)
+	}
+}
+
+func TestInterruptedProjectShowsRecoveryNotice(t *testing.T) {
+	web, _, client, root, logs := testServer(t)
+	signIn(t, client, web.URL)
+	stage := filepath.Join(root, ".fir-edit-private")
+	if err := os.WriteFile(stage, []byte("unpublished"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	response, page := request(t, client, http.MethodGet, web.URL+"/", nil)
+	if response.StatusCode != http.StatusInternalServerError || !strings.Contains(page, writeRecoveryNotice) ||
+		strings.Contains(page, filepath.Base(stage)) || !strings.Contains(logs.String(), stage) {
+		t.Fatalf("recovery notice missing or exposed private details: %d %s", response.StatusCode, page)
+	}
+}
 
 func testServer(t *testing.T) (*httptest.Server, *Server, *http.Client, string, *bytes.Buffer) {
 	t.Helper()
@@ -27,11 +62,11 @@ func testServer(t *testing.T) (*httptest.Server, *Server, *http.Client, string, 
 	if err := os.WriteFile(filepath.Join(root, "project.md"), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	task := filepath.Join(root, "lists", "todo", "tasks", "first")
+	task := filepath.Join(root, "features", "todo", "tasks", "first")
 	if err := os.MkdirAll(task, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "lists", "todo", "list.md"), []byte("---\ntype: list\nid: todo\ntitle: To do\n---\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "features", "todo", "feature.md"), []byte("---\ntype: feature\nid: todo\ntitle: To do\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(task, "task.md"), []byte("---\ntype: task\nid: first\ntitle: First task\n---\n\nTask body\n"), 0o644); err != nil {
@@ -54,6 +89,33 @@ func testServer(t *testing.T) (*httptest.Server, *Server, *http.Client, string, 
 	client.Jar = jar
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return web, handler, client, root, &logs
+}
+
+func makeDirectoryReadOnly(t *testing.T, dir string) func() {
+	t.Helper()
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := func() {
+		if err := os.Chmod(dir, info.Mode().Perm()); err != nil {
+			t.Errorf("restore directory permissions: %v", err)
+		}
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restore)
+	probe := filepath.Join(dir, "permission-probe")
+	if err := os.WriteFile(probe, nil, 0o600); err == nil {
+		if err := os.Remove(probe); err != nil {
+			t.Fatal(err)
+		}
+		t.Skip("filesystem or user does not enforce directory write permissions")
+	} else if !os.IsPermission(err) {
+		t.Fatalf("probe directory permissions: %v", err)
+	}
+	return restore
 }
 
 func request(t *testing.T, client *http.Client, method, url string, data url.Values) (*http.Response, string) {

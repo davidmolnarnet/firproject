@@ -17,7 +17,7 @@ func TestAddCommentsToWorkItems(t *testing.T) {
 	}
 	owners := []string{"project"}
 	parent := "project"
-	for _, kind := range []string{"epic", "feature", "list", "task", "task"} {
+	for _, kind := range []string{"epic", "feature", "task", "task"} {
 		id, err := CreateItem(root, parent, NewItem{Type: kind, Title: kind})
 		if err != nil {
 			t.Fatal(err)

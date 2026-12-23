@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 )
 
+// ErrWriteRecoveryRequired means a write or its cleanup needs operator inspection.
+var ErrWriteRecoveryRequired = errors.New("write requires manual recovery")
+
 func newID(prefix string) (string, error) {
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
@@ -39,10 +42,17 @@ func stageAndPublish(root *os.Root, collection, id, operation string, write func
 	if err := root.Mkdir(stage, 0o700); err != nil {
 		return fmt.Errorf("create staging directory: %w", err)
 	}
+	stageInfo, err := root.Lstat(stage)
+	if err != nil {
+		return fmt.Errorf("%w: inspect created staging directory: %w", ErrWriteRecoveryRequired, err)
+	}
+	if !stageInfo.IsDir() {
+		return fmt.Errorf("%w: created staging directory was replaced", ErrWriteRecoveryRequired)
+	}
 	defer func() {
 		if err != nil {
-			if cleanupErr := root.RemoveAll(stage); cleanupErr != nil {
-				err = fmt.Errorf("operation failed (%v); remove staging directory: %w", err, cleanupErr)
+			if cleanupErr := removeOwnedStage(root, stage, stageInfo, true); cleanupErr != nil {
+				err = errors.Join(err, fmt.Errorf("%w: remove staging directory: %w", ErrWriteRecoveryRequired, cleanupErr))
 			}
 		}
 	}()
@@ -55,10 +65,34 @@ func stageAndPublish(root *os.Root, collection, id, operation string, write func
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("check destination: %w", err)
 	}
+	if err := checkStage(root, stage, stageInfo); err != nil {
+		return err
+	}
 	if err := root.Rename(stage, target); err != nil {
 		return fmt.Errorf("publish item: %w", err)
 	}
 	return nil
+}
+
+func checkStage(root *os.Root, stage string, expected os.FileInfo) error {
+	current, err := root.Lstat(stage)
+	if err != nil {
+		return fmt.Errorf("inspect staging entry %q; inspect it before recovery: %w", stage, err)
+	}
+	if !os.SameFile(current, expected) {
+		return fmt.Errorf("staging entry %q was replaced; inspect it before recovery", stage)
+	}
+	return nil
+}
+
+func removeOwnedStage(root *os.Root, stage string, expected os.FileInfo, recursive bool) error {
+	if err := checkStage(root, stage, expected); err != nil {
+		return err
+	}
+	if recursive {
+		return root.RemoveAll(stage)
+	}
+	return root.Remove(stage)
 }
 
 func writeNewFile(root *os.Root, path string, data []byte) error {
@@ -67,9 +101,18 @@ func writeNewFile(root *os.Root, path string, data []byte) error {
 		return err
 	}
 	_, writeErr := file.Write(data)
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		return errors.Join(writeErr, closeErr)
+	return finishWrite(file, writeErr)
+}
+
+func finishWrite(file interface {
+	Sync() error
+	Close() error
+}, writeErr error) error {
+	var syncErr error
+	if writeErr == nil {
+		if err := file.Sync(); err != nil {
+			syncErr = fmt.Errorf("sync file: %w", err)
+		}
 	}
-	return nil
+	return errors.Join(writeErr, syncErr, file.Close())
 }

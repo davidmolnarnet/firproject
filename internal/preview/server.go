@@ -76,6 +76,7 @@ type pageData struct {
 	CSRF         string
 	Theme        string
 	View         string
+	Month        string
 	Board        []boardColumn
 	Gantt        ganttData
 	Calendar     calendarData
@@ -86,9 +87,17 @@ type pageData struct {
 	UserID       string
 	Role         string
 	Backup       *backupView
+	HasSelection bool
 	Time         timeData
 	TimeInput    timeInput
 	TimeError    string
+	DraftKind    string
+}
+
+type recoveryPageData struct {
+	ID, View, Month, Theme, Kind, Notice string
+	CommentBody                          string
+	TimeInput                            timeInput
 }
 
 type treeNodeData struct {
@@ -99,7 +108,7 @@ type treeNodeData struct {
 
 type boardTask struct {
 	content.Document
-	ListTitle string
+	ParentTitle string
 }
 
 type boardColumn struct {
@@ -118,6 +127,12 @@ type childOption struct {
 	Label string
 }
 
+type addMenuData struct {
+	Document content.Document
+	View     string
+	Month    string
+}
+
 type newPageData struct {
 	ParentID    string
 	ParentTitle string
@@ -126,6 +141,8 @@ type newPageData struct {
 	Input       content.NewItem
 	CSRF        string
 	Theme       string
+	View        string
+	Month       string
 	Error       string
 }
 
@@ -144,6 +161,8 @@ type editPageData struct {
 	Revision string
 	CSRF     string
 	Theme    string
+	View     string
+	Month    string
 	Error    string
 	Conflict bool
 	Latest   *content.Document
@@ -179,18 +198,16 @@ func New(root, host, code string, logger *log.Logger) (*Server, error) {
 		"treeNode": func(document content.Document, selectedID string, canEdit bool) treeNodeData {
 			return treeNodeData{Document: document, SelectedID: selectedID, CanEdit: canEdit}
 		},
+		"addMenu": func(document content.Document, view, month string) addMenuData {
+			return addMenuData{Document: document, View: view, Month: month}
+		},
 		"visibleChildren": visibleChildren,
 		"childOptions":    childOptions,
 		"statusLabel":     statusLabel,
 		"standardStatus": func(status string) bool {
 			return status == "" || status == "open" || status == "in-progress" || status == "done"
 		},
-		"ifBoardSelected": func(view, id string) string {
-			if view != "" {
-				return ""
-			}
-			return id
-		},
+		"workspaceURL": workspaceURL,
 	}).ParseFS(assets, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("load preview templates: %w", err)
@@ -398,16 +415,38 @@ func (s *Server) changeTheme(w http.ResponseWriter, r *http.Request) {
 	} else {
 		setCookie(w, themeCookie, theme, 365*24*60*60)
 	}
+	http.Redirect(w, r, workspaceURL(view, id, month), http.StatusSeeOther)
+}
+
+func workspaceURL(view, id, month string) string {
 	location := "/"
-	if id != "" {
-		location += "?id=" + url.QueryEscape(id)
-	} else if view != "" {
-		location += "?view=" + view
+	if view != "" {
+		location += "?view=" + url.QueryEscape(view)
 		if month != "" {
 			location += "&month=" + url.QueryEscape(month)
 		}
+		if id != "" {
+			location += "&id=" + url.QueryEscape(id)
+		}
+	} else if id != "" {
+		location += "?id=" + url.QueryEscape(id)
 	}
-	http.Redirect(w, r, location, http.StatusSeeOther)
+	return location
+}
+
+func workspaceContext(values url.Values) (string, string, error) {
+	view := values.Get("view")
+	if view != "" && view != "board" && view != "gantt" && view != "calendar" {
+		return "", "", fmt.Errorf("invalid view")
+	}
+	if view != "calendar" {
+		return view, "", nil
+	}
+	month, err := calendarMonth(values.Get("month"), time.Now())
+	if err != nil {
+		return "", "", err
+	}
+	return view, month.Format("2006-01"), nil
 }
 
 func (s *Server) allowAttempt() bool {
@@ -507,7 +546,7 @@ func (s *Server) projectPage(w http.ResponseWriter, r *http.Request, id string, 
 	defer s.contentMu.RUnlock()
 	project, err := content.LoadProject(s.root)
 	if err != nil {
-		s.internalError(w, "load project", err)
+		s.projectPageError(w, id, data, "load project", err)
 		return
 	}
 	selected := &project
@@ -517,21 +556,20 @@ func (s *Server) projectPage(w http.ResponseWriter, r *http.Request, id string, 
 		return
 	}
 	if id != "" {
-		if view != "" {
-			http.NotFound(w, r)
-			return
-		}
 		selected = findDocument(&project, id)
 		if selected == nil || selected.Type == "comment" || selected.Type == "attachment" {
-			http.NotFound(w, r)
+			if !s.renderRecoveryDraft(w, id, data, http.StatusNotFound, "The item was not found.") {
+				http.NotFound(w, r)
+			}
 			return
 		}
 	}
 	data.Project, data.Selected, data.AddOptions = project, *selected, childOptions(selected.Type)
-	if view == "" {
+	data.HasSelection = id != "" || view == ""
+	if data.HasSelection {
 		data.Time, err = buildTimeData(project, *selected, current.author(), time.Now())
 		if err != nil {
-			s.internalError(w, "build tracked time", err)
+			s.projectPageError(w, id, data, "build tracked time", err)
 			return
 		}
 	}
@@ -540,18 +578,21 @@ func (s *Server) projectPage(w http.ResponseWriter, r *http.Request, id string, 
 	} else if view == "gantt" {
 		data.Gantt, err = buildGantt(project)
 		if err != nil {
-			s.internalError(w, "build Gantt timeline", err)
+			s.projectPageError(w, id, data, "build Gantt timeline", err)
 			return
 		}
 	} else if view == "calendar" {
-		month := r.URL.Query().Get("month")
+		month := data.Month
+		if month == "" {
+			month = r.URL.Query().Get("month")
+		}
 		if _, err := calendarMonth(month, time.Now()); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		data.Calendar, err = buildCalendar(project, month, time.Now())
 		if err != nil {
-			s.internalError(w, "build calendar", err)
+			s.projectPageError(w, id, data, "build calendar", err)
 			return
 		}
 	}
@@ -559,7 +600,7 @@ func (s *Server) projectPage(w http.ResponseWriter, r *http.Request, id string, 
 		if child.Type == "comment" {
 			created, err := time.Parse(time.RFC3339, child.Created)
 			if err != nil {
-				s.internalError(w, "read comment date", err)
+				s.projectPageError(w, id, data, "read comment date", err)
 				return
 			}
 			data.Comments = append(data.Comments, pageComment{Document: child, CreatedAt: created})
@@ -573,6 +614,26 @@ func (s *Server) projectPage(w http.ResponseWriter, r *http.Request, id string, 
 		return data.Comments[i].CreatedAt.Before(data.Comments[j].CreatedAt)
 	})
 	s.renderStatus(w, status, "project.html", data)
+}
+
+func (s *Server) renderRecoveryDraft(w http.ResponseWriter, id string, data pageData, status int, notice string) bool {
+	if data.DraftKind != "comment" && data.DraftKind != "time" {
+		return false
+	}
+	s.renderStatus(w, status, "draft-recovery.html", recoveryPageData{
+		ID: id, View: data.View, Month: data.Month, Theme: data.Theme, Kind: data.DraftKind, Notice: notice,
+		CommentBody: data.CommentBody, TimeInput: data.TimeInput,
+	})
+	return true
+}
+
+func (s *Server) projectPageError(w http.ResponseWriter, id string, data pageData, operation string, err error) {
+	if data.DraftKind != "comment" && data.DraftKind != "time" {
+		s.internalError(w, operation, err)
+		return
+	}
+	s.log.Printf("%s: %v", operation, err)
+	s.renderRecoveryDraft(w, id, data, http.StatusInternalServerError, contentErrorNotice(err, "The project could not be displayed. Check the server output."))
 }
 
 func (s *Server) addComment(w http.ResponseWriter, r *http.Request) {
@@ -600,25 +661,30 @@ func (s *Server) addComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, body := r.PostForm.Get("id"), r.PostForm.Get("body")
+	view, month, err := workspaceContext(r.PostForm)
+	if err != nil {
+		http.Error(w, "Invalid workspace context", http.StatusBadRequest)
+		return
+	}
 	s.contentMu.Lock()
 	commentID, err := content.AddComment(s.root, id, current.author(), body)
 	s.contentMu.Unlock()
-	if errors.Is(err, content.ErrItemNotFound) {
-		http.NotFound(w, r)
+	draft := pageData{Theme: currentTheme(r), View: view, Month: month, DraftKind: "comment", CommentBody: body}
+	if isSafeContentError(err, content.ErrItemNotFound) {
+		s.renderRecoveryDraft(w, id, draft, http.StatusNotFound, "The item was not found.")
 		return
 	}
-	if errors.Is(err, content.ErrInvalidItem) {
-		s.projectPage(w, r, id, pageData{
-			CSRF: current.csrf, Theme: currentTheme(r), CommentBody: body,
-			CommentError: strings.TrimPrefix(err.Error(), content.ErrInvalidItem.Error()+": "),
-		}, http.StatusBadRequest)
+	if isSafeContentError(err, content.ErrInvalidItem) {
+		draft.CSRF, draft.CommentError = current.csrf, strings.TrimPrefix(err.Error(), content.ErrInvalidItem.Error()+": ")
+		s.projectPage(w, r, id, draft, http.StatusBadRequest)
 		return
 	}
 	if err != nil {
-		s.internalError(w, "save comment", err)
+		s.log.Printf("save comment: %v", err)
+		s.renderRecoveryDraft(w, id, draft, http.StatusInternalServerError, contentErrorNotice(err, "The save could not be confirmed. Check the server output."))
 		return
 	}
-	http.Redirect(w, r, "/?id="+url.QueryEscape(id)+"#"+commentID, http.StatusSeeOther)
+	http.Redirect(w, r, workspaceURL(view, id, month)+"#"+url.QueryEscape(commentID), http.StatusSeeOther)
 }
 
 func visibleChildren(document content.Document) []content.Document {
@@ -649,16 +715,13 @@ func statusLabel(status string) string {
 func buildBoard(project content.Document) []boardColumn {
 	groups := make(map[string][]boardTask)
 	var collect func(content.Document, string)
-	collect = func(document content.Document, listTitle string) {
-		if document.Type == "list" {
-			listTitle = document.Title
-		}
+	collect = func(document content.Document, parentTitle string) {
 		if document.Type == "task" {
 			status := strings.TrimSpace(document.Status)
-			groups[status] = append(groups[status], boardTask{Document: document, ListTitle: listTitle})
+			groups[status] = append(groups[status], boardTask{Document: document, ParentTitle: parentTitle})
 		}
 		for _, child := range document.Children {
-			collect(child, listTitle)
+			collect(child, document.Title)
 		}
 	}
 	collect(project, "")
@@ -708,7 +771,7 @@ func childOptions(parentType string) []childOption {
 	var options []childOption
 	for _, kind := range content.AllowedChildren(parentType) {
 		label := map[string]string{
-			"epic": "Epic", "feature": "Feature", "list": "Task list",
+			"epic": "Epic", "feature": "Feature",
 			"task": "Task", "milestone": "Milestone", "event": "Event",
 		}[kind]
 		if kind == "task" && parentType == "task" {
@@ -718,6 +781,8 @@ func childOptions(parentType string) []childOption {
 	}
 	return options
 }
+
+const createDraftUnavailable = "Creation could not be confirmed. Your draft is retained below. Copy it somewhere safe and check the server output and project before retrying to avoid duplicates."
 
 func (s *Server) newItem(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
@@ -758,18 +823,43 @@ func (s *Server) newItem(w http.ResponseWriter, r *http.Request) {
 		parentID, kind = r.URL.Query().Get("parent"), r.URL.Query().Get("kind")
 		input.Type, input.Status = kind, "open"
 	}
+	values := r.URL.Query()
+	if r.Method == http.MethodPost {
+		values = r.PostForm
+	}
+	view, month, err := workspaceContext(values)
+	if err != nil {
+		http.Error(w, "Invalid workspace context", http.StatusBadRequest)
+		return
+	}
+	data := newPageData{
+		ParentID: parentID, ParentTitle: "selected item", Kind: kind, Label: "item",
+		Input: input, CSRF: current.csrf, Theme: currentTheme(r), View: view, Month: month,
+	}
 	s.contentMu.RLock()
 	project, err := content.LoadProject(s.root)
 	s.contentMu.RUnlock()
 	if err != nil {
-		s.internalError(w, "load project", err)
+		if r.Method == http.MethodPost {
+			s.log.Printf("load project for item creation: %v", err)
+			data.Error = contentErrorNotice(err, createDraftUnavailable)
+			s.renderStatus(w, http.StatusInternalServerError, "new.html", data)
+		} else {
+			s.internalError(w, "load project", err)
+		}
 		return
 	}
 	parent := findDocument(&project, parentID)
 	if parent == nil || parent.Type == "comment" || parent.Type == "attachment" {
-		http.NotFound(w, r)
+		if r.Method == http.MethodPost {
+			data.Error = "The parent item was not found. Your draft is retained below. Copy it somewhere safe."
+			s.renderStatus(w, http.StatusNotFound, "new.html", data)
+		} else {
+			http.NotFound(w, r)
+		}
 		return
 	}
+	data.ParentTitle = parent.Title
 	label := ""
 	for _, option := range childOptions(parent.Type) {
 		if option.Kind == kind {
@@ -778,13 +868,15 @@ func (s *Server) newItem(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if label == "" {
-		http.Error(w, "This item type cannot be created here", http.StatusBadRequest)
+		if r.Method == http.MethodPost {
+			data.Error = "This item type cannot be created here. Your draft is retained below. Copy it somewhere safe."
+			s.renderStatus(w, http.StatusBadRequest, "new.html", data)
+		} else {
+			http.Error(w, "This item type cannot be created here", http.StatusBadRequest)
+		}
 		return
 	}
-	data := newPageData{
-		ParentID: parent.ID, ParentTitle: parent.Title, Kind: kind, Label: label,
-		Input: input, CSRF: current.csrf, Theme: currentTheme(r),
-	}
+	data.Label = label
 	if r.Method == http.MethodGet {
 		s.render(w, "new.html", data)
 		return
@@ -792,20 +884,23 @@ func (s *Server) newItem(w http.ResponseWriter, r *http.Request) {
 	s.contentMu.Lock()
 	id, err := content.CreateItem(s.root, parentID, input)
 	s.contentMu.Unlock()
-	if errors.Is(err, content.ErrInvalidItem) {
+	if isSafeContentError(err, content.ErrInvalidItem) {
 		data.Error = strings.TrimPrefix(err.Error(), content.ErrInvalidItem.Error()+": ")
 		s.renderStatus(w, http.StatusBadRequest, "new.html", data)
 		return
 	}
-	if errors.Is(err, content.ErrItemNotFound) {
-		http.NotFound(w, r)
+	if isSafeContentError(err, content.ErrItemNotFound) {
+		data.Error = "The parent item was not found. Your draft is retained below. Copy it somewhere safe."
+		s.renderStatus(w, http.StatusNotFound, "new.html", data)
 		return
 	}
 	if err != nil {
-		s.internalError(w, "create item", err)
+		s.log.Printf("create item: %v", err)
+		data.Error = contentErrorNotice(err, createDraftUnavailable)
+		s.renderStatus(w, http.StatusInternalServerError, "new.html", data)
 		return
 	}
-	http.Redirect(w, r, "/?id="+url.QueryEscape(id), http.StatusSeeOther)
+	http.Redirect(w, r, workspaceURL(view, id, month), http.StatusSeeOther)
 }
 
 func (s *Server) editPlanning(w http.ResponseWriter, r *http.Request) {
@@ -831,44 +926,76 @@ func (s *Server) editPlanning(w http.ResponseWriter, r *http.Request) {
 		}
 		id = r.PostForm.Get("id")
 	}
+	values := r.URL.Query()
+	if r.Method == http.MethodPost {
+		values = r.PostForm
+	}
+	view, month, err := workspaceContext(values)
+	if err != nil {
+		http.Error(w, "Invalid workspace context", http.StatusBadRequest)
+		return
+	}
+	data := editPageData{
+		Item: content.Document{Metadata: content.Metadata{ID: id, Title: "Selected item", Type: "Item"}},
+		CSRF: current.csrf, Theme: currentTheme(r), View: view, Month: month,
+	}
+	if r.Method == http.MethodPost {
+		data.Revision = r.PostForm.Get("revision")
+		data.Input = content.PlanningFields{
+			Status: r.PostForm.Get("status"), Priority: r.PostForm.Get("priority"), Severity: r.PostForm.Get("severity"),
+			PlannedStart: strings.TrimSpace(r.PostForm.Get("planned_start")), PlannedFinish: strings.TrimSpace(r.PostForm.Get("planned_finish")),
+		}
+	}
 	s.contentMu.RLock()
 	item, version, err := content.ReadPlanning(s.root, id)
 	s.contentMu.RUnlock()
 	if errors.Is(err, content.ErrItemNotFound) {
-		http.NotFound(w, r)
+		if r.Method == http.MethodPost {
+			data.Error = editDraftMissing
+			s.renderStatus(w, http.StatusNotFound, "edit-planning.html", data)
+		} else {
+			http.NotFound(w, r)
+		}
 		return
 	}
 	if errors.Is(err, content.ErrConflict) {
-		http.Error(w, "The item changed while it was being read. Please try again.", http.StatusConflict)
+		if r.Method == http.MethodPost {
+			data.Error = editDraftReadConflict
+			s.renderStatus(w, http.StatusConflict, "edit-planning.html", data)
+		} else {
+			http.Error(w, "The item changed while it was being read. Please try again.", http.StatusConflict)
+		}
 		return
 	}
 	if err != nil {
-		s.internalError(w, "read item for editing", err)
+		if r.Method == http.MethodPost {
+			s.log.Printf("read item for editing: %v", err)
+			data.Error = contentErrorNotice(err, editDraftUnavailable)
+			s.renderStatus(w, http.StatusInternalServerError, "edit-planning.html", data)
+		} else {
+			s.internalError(w, "read item for editing", err)
+		}
 		return
 	}
-	data := editPageData{
-		Item: item, Revision: version, CSRF: current.csrf, Theme: currentTheme(r),
-		Input: content.PlanningFields{Status: item.Status, Priority: item.Priority, Severity: item.Severity,
-			PlannedStart: item.PlannedStart, PlannedFinish: item.PlannedFinish},
-	}
+	data.Item = item
 	if r.Method == http.MethodGet {
+		data.Revision = version
+		data.Input = content.PlanningFields{Status: item.Status, Priority: item.Priority, Severity: item.Severity,
+			PlannedStart: item.PlannedStart, PlannedFinish: item.PlannedFinish}
 		s.render(w, "edit-planning.html", data)
 		return
-	}
-	data.Revision = r.PostForm.Get("revision")
-	data.Input = content.PlanningFields{
-		Status: r.PostForm.Get("status"), Priority: r.PostForm.Get("priority"), Severity: r.PostForm.Get("severity"),
-		PlannedStart: strings.TrimSpace(r.PostForm.Get("planned_start")), PlannedFinish: strings.TrimSpace(r.PostForm.Get("planned_finish")),
 	}
 	s.contentMu.Lock()
 	err = content.UpdatePlanning(s.root, id, data.Revision, data.Input)
 	s.contentMu.Unlock()
-	if errors.Is(err, content.ErrConflict) {
+	if isSafeContentError(err, content.ErrConflict) {
 		s.contentMu.RLock()
 		latest, revision, readErr := content.ReadPlanning(s.root, id)
 		s.contentMu.RUnlock()
 		if readErr != nil {
-			s.internalError(w, "read latest planning for conflict resolution", readErr)
+			s.log.Printf("read latest planning for conflict resolution: %v", readErr)
+			data.Error = contentErrorNotice(readErr, editDraftUnavailable)
+			s.renderStatus(w, http.StatusInternalServerError, "edit-planning.html", data)
 			return
 		}
 		data.Latest, data.Revision = &latest, revision
@@ -877,20 +1004,23 @@ func (s *Server) editPlanning(w http.ResponseWriter, r *http.Request) {
 		s.renderStatus(w, http.StatusConflict, "edit-planning.html", data)
 		return
 	}
-	if errors.Is(err, content.ErrInvalidItem) {
+	if isSafeContentError(err, content.ErrInvalidItem) {
 		data.Error = strings.TrimPrefix(err.Error(), content.ErrInvalidItem.Error()+": ")
 		s.renderStatus(w, http.StatusBadRequest, "edit-planning.html", data)
 		return
 	}
-	if errors.Is(err, content.ErrItemNotFound) {
-		http.NotFound(w, r)
+	if isSafeContentError(err, content.ErrItemNotFound) {
+		data.Error = editDraftMissing
+		s.renderStatus(w, http.StatusNotFound, "edit-planning.html", data)
 		return
 	}
 	if err != nil {
-		s.internalError(w, "update item planning", err)
+		s.log.Printf("update item planning: %v", err)
+		data.Error = contentErrorNotice(err, editDraftUnavailable)
+		s.renderStatus(w, http.StatusInternalServerError, "edit-planning.html", data)
 		return
 	}
-	http.Redirect(w, r, "/?id="+url.QueryEscape(id), http.StatusSeeOther)
+	http.Redirect(w, r, workspaceURL(view, id, month), http.StatusSeeOther)
 }
 
 func (s *Server) moveStatus(w http.ResponseWriter, r *http.Request) {
@@ -914,6 +1044,11 @@ func (s *Server) moveStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PostForm.Get("id")
 	status := r.PostForm.Get("status")
+	selected := r.PostForm.Get("selected")
+	if len(selected) > 64 {
+		http.Error(w, "Invalid selected item", http.StatusBadRequest)
+		return
+	}
 	if status != "" && status != "open" && status != "in-progress" && status != "done" {
 		http.Error(w, "Invalid status", http.StatusBadRequest)
 		return
@@ -945,16 +1080,16 @@ func (s *Server) moveStatus(w http.ResponseWriter, r *http.Request) {
 		Status: status, Priority: item.Priority, Severity: item.Severity,
 		PlannedStart: item.PlannedStart, PlannedFinish: item.PlannedFinish,
 	}
-	if err := content.UpdatePlanning(s.root, id, revision, fields); errors.Is(err, content.ErrConflict) {
+	if err := content.UpdatePlanning(s.root, id, revision, fields); isSafeContentError(err, content.ErrConflict) {
 		http.Error(w, "The task changed since the board was loaded. Reload the board and try again.", http.StatusConflict)
-	} else if errors.Is(err, content.ErrInvalidItem) {
+	} else if isSafeContentError(err, content.ErrInvalidItem) {
 		http.Error(w, "Invalid status", http.StatusBadRequest)
-	} else if errors.Is(err, content.ErrItemNotFound) {
+	} else if isSafeContentError(err, content.ErrItemNotFound) {
 		http.NotFound(w, r)
 	} else if err != nil {
 		s.internalError(w, "move task status", err)
 	} else {
-		http.Redirect(w, r, "/?view=board", http.StatusSeeOther)
+		http.Redirect(w, r, workspaceURL("board", selected, ""), http.StatusSeeOther)
 	}
 }
 
@@ -987,6 +1122,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid request", http.StatusForbidden)
 		return
 	}
+	view, month, err := workspaceContext(r.PostForm)
+	if err != nil {
+		http.Error(w, "Invalid workspace context", http.StatusBadRequest)
+		return
+	}
 	files := r.MultipartForm.File["file"]
 	if len(files) != 1 {
 		http.Error(w, "Select one file", http.StatusBadRequest)
@@ -1003,18 +1143,18 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	s.contentMu.Unlock()
 	if err != nil {
 		switch {
-		case errors.Is(err, content.ErrAttachmentTooLarge):
+		case isSafeContentError(err, content.ErrAttachmentTooLarge):
 			http.Error(w, "Attachment exceeds 10 MiB", http.StatusRequestEntityTooLarge)
-		case errors.Is(err, content.ErrInvalidFilename):
+		case isSafeContentError(err, content.ErrInvalidFilename):
 			http.Error(w, "Invalid filename", http.StatusBadRequest)
-		case errors.Is(err, content.ErrItemNotFound):
+		case isSafeContentError(err, content.ErrItemNotFound):
 			http.NotFound(w, r)
 		default:
 			s.internalError(w, "save attachment", err)
 		}
 		return
 	}
-	http.Redirect(w, r, "/?id="+url.QueryEscape(r.PostForm.Get("id")), http.StatusSeeOther)
+	http.Redirect(w, r, workspaceURL(view, r.PostForm.Get("id"), month), http.StatusSeeOther)
 }
 
 func (s *Server) download(w http.ResponseWriter, r *http.Request) {
@@ -1083,7 +1223,20 @@ func (s *Server) renderStatus(w http.ResponseWriter, status int, name string, da
 
 func (s *Server) internalError(w http.ResponseWriter, operation string, err error) {
 	s.log.Printf("%s: %v", operation, err)
-	http.Error(w, "The preview could not read or display the project. Check the server output.", http.StatusInternalServerError)
+	http.Error(w, contentErrorNotice(err, "The preview could not read or display the project. Check the server output."), http.StatusInternalServerError)
+}
+
+const writeRecoveryNotice = "Project write recovery is required. Copy any draft somewhere safe, then stop the preview. Check the server output and inspect and preserve staged data before retrying."
+
+func contentErrorNotice(err error, fallback string) string {
+	if errors.Is(err, content.ErrWriteRecoveryRequired) {
+		return writeRecoveryNotice
+	}
+	return fallback
+}
+
+func isSafeContentError(err, target error) bool {
+	return !errors.Is(err, content.ErrWriteRecoveryRequired) && errors.Is(err, target)
 }
 
 func sameToken(a, b string) bool {

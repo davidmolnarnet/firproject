@@ -207,32 +207,40 @@ func replaceDocument(dir *os.Root, filename, expected string, updated []byte) (e
 	if err != nil {
 		return fmt.Errorf("create staged item: %w", err)
 	}
+	stageInfo, err := file.Stat()
+	if err != nil {
+		return errors.Join(fmt.Errorf("%w: inspect staged item: %w", ErrWriteRecoveryRequired, err), file.Close())
+	}
 	defer func() {
 		if err != nil {
-			if cleanupErr := dir.Remove(stage); cleanupErr != nil {
-				err = fmt.Errorf("update failed (%v); remove staged file: %w", err, cleanupErr)
+			if cleanupErr := removeOwnedStage(dir, stage, stageInfo, false); cleanupErr != nil {
+				err = errors.Join(err, fmt.Errorf("%w: remove staged file: %w", ErrWriteRecoveryRequired, cleanupErr))
 			}
 		}
 	}()
 	_, writeErr := file.Write(updated)
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		return fmt.Errorf("write staged item: %w", errors.Join(writeErr, closeErr))
+	if writeErr == nil {
+		if err := file.Chmod(info.Mode().Perm()); err != nil {
+			writeErr = fmt.Errorf("preserve document permissions: %w", err)
+		}
 	}
-	if err := dir.Chmod(stage, info.Mode().Perm()); err != nil {
-		return fmt.Errorf("preserve document permissions: %w", err)
+	if err := finishWrite(file, writeErr); err != nil {
+		return fmt.Errorf("write staged item: %w", err)
 	}
 	original, err := dir.Open(filename)
 	if err != nil {
 		return fmt.Errorf("reopen original document: %w", err)
 	}
 	latest, readErr := io.ReadAll(io.LimitReader(original, maxDocumentSize+1))
-	closeErr = original.Close()
+	closeErr := original.Close()
 	if readErr != nil || closeErr != nil {
 		return fmt.Errorf("recheck original document: %w", errors.Join(readErr, closeErr))
 	}
 	if revision(latest) != expected {
 		return ErrConflict
+	}
+	if err := checkStage(dir, stage, stageInfo); err != nil {
+		return err
 	}
 	if err := dir.Rename(stage, filename); err != nil {
 		return fmt.Errorf("publish item update: %w", err)

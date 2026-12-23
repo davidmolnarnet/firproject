@@ -36,7 +36,7 @@ type NewItem struct {
 
 // AllowedChildren lists item types that can be created under a parent.
 func AllowedChildren(parentType string) []string {
-	order := []string{"epic", "feature", "list", "task", "milestone", "event"}
+	order := []string{"epic", "feature", "task", "milestone", "event"}
 	spec, ok := kinds[parentType]
 	if !ok {
 		return nil
@@ -112,10 +112,17 @@ func InitProject(path, id, title string) (err error) {
 	if err := os.Mkdir(path, 0o700); err != nil {
 		return fmt.Errorf("create project directory: %w", err)
 	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("%w: inspect created project directory: %w", ErrWriteRecoveryRequired, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%w: created project directory was replaced", ErrWriteRecoveryRequired)
+	}
 	defer func() {
 		if err != nil {
-			if cleanupErr := os.Remove(path); cleanupErr != nil {
-				err = fmt.Errorf("project creation failed (%v); inspect the remaining project directory: %w", err, cleanupErr)
+			if cleanupErr := removeOwnedProjectDirectory(path, info); cleanupErr != nil {
+				err = errors.Join(err, fmt.Errorf("%w: inspect the remaining project directory: %w", ErrWriteRecoveryRequired, cleanupErr))
 			}
 		}
 	}()
@@ -124,10 +131,38 @@ func InitProject(path, id, title string) (err error) {
 		return fmt.Errorf("open new project: %w", err)
 	}
 	defer root.Close()
+	opened, err := root.Stat(".")
+	if err != nil {
+		return fmt.Errorf("inspect opened project directory: %w", err)
+	}
+	if !os.SameFile(info, opened) {
+		return fmt.Errorf("opened project directory was replaced; inspect it before recovery")
+	}
+	if err := verifyOwnedProjectDirectory(path, info); err != nil {
+		return err
+	}
 	if err := writeNewFile(root, "project.md", document); err != nil {
 		return fmt.Errorf("write project: %w", err)
 	}
 	return nil
+}
+
+func verifyOwnedProjectDirectory(path string, expected os.FileInfo) error {
+	current, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("inspect project directory: %w", err)
+	}
+	if !current.IsDir() || !os.SameFile(current, expected) {
+		return fmt.Errorf("project directory was replaced; inspect it before recovery")
+	}
+	return nil
+}
+
+func removeOwnedProjectDirectory(path string, expected os.FileInfo) error {
+	if err := verifyOwnedProjectDirectory(path, expected); err != nil {
+		return err
+	}
+	return os.Remove(path)
 }
 
 // CreateItem appends a new item without modifying an existing document.

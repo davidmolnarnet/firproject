@@ -4,13 +4,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Edit planning · Fir Project</title>
+  <title>Edit planning · FirProject</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/"><span class="brand-mark">{{template "icon" "project"}}</span><span>fir<span class="brand-light">project</span></span></a><span class="preview-badge">LOCAL PREVIEW</span></header>
   <main class="form-page">
-    <a class="back-link" href="/?id={{.Item.ID}}">← Back to {{.Item.Title}}</a>
+    <a class="back-link" href="{{workspaceURL .View .Item.ID .Month}}">← Back to {{.Item.Title}}</a>
     <section class="form-card">
       <p class="eyebrow">{{.Item.Type}} · {{.Item.Title}}</p>
       <h1>Edit planning</h1>
@@ -30,11 +30,13 @@
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <input type="hidden" name="id" value="{{.Item.ID}}">
         <input type="hidden" name="revision" value="{{.Revision}}">
+        {{if .View}}<input type="hidden" name="view" value="{{.View}}">{{end}}
+        {{if eq .View "calendar"}}<input type="hidden" name="month" value="{{.Month}}">{{end}}
         {{template "planning-fields" .Input}}
         <div class="form-actions">
           <button type="submit">{{if .Conflict}}Save reviewed changes{{else}}Save changes{{end}}</button>
-          {{if .Conflict}}<a href="/edit-planning?id={{.Item.ID}}">Discard draft and reload latest values</a>{{end}}
-          <a href="/?id={{.Item.ID}}">Cancel</a>
+          {{if .Conflict}}<a href="/edit-planning?id={{.Item.ID}}{{if .View}}&amp;view={{.View}}{{end}}{{if eq .View "calendar"}}&amp;month={{.Month}}{{end}}">Discard draft and reload latest values</a>{{end}}
+          <a href="{{workspaceURL .View .Item.ID .Month}}">Cancel</a>
         </div>
       </form>
     </section>

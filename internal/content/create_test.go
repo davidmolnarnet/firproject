@@ -20,7 +20,6 @@ func TestInitAndCreateHierarchy(t *testing.T) {
 	}{
 		{"epic", "Epic"},
 		{"feature", "Feature"},
-		{"list", "Tasks"},
 		{"task", "Task"},
 		{"task", "Nested task"},
 		{"task", "Deep nested task"},
@@ -68,6 +67,95 @@ func TestInitDoesNotOverwriteExistingDirectory(t *testing.T) {
 	}
 }
 
+func TestRemoveOwnedProjectDirectory(t *testing.T) {
+	for _, replacement := range []string{"none", "nonempty", "directory", "file", "symlink"} {
+		t.Run(replacement, func(t *testing.T) {
+			parent := t.TempDir()
+			path := filepath.Join(parent, "project")
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			owned, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch replacement {
+			case "nonempty":
+				if err := os.WriteFile(filepath.Join(path, "keep"), []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "directory", "file", "symlink":
+				if err := os.Rename(path, filepath.Join(parent, "original")); err != nil {
+					t.Fatal(err)
+				}
+				switch replacement {
+				case "directory":
+					err = os.Mkdir(path, 0o700)
+				case "file":
+					err = os.WriteFile(path, []byte("keep"), 0o600)
+				case "symlink":
+					err = os.Symlink(filepath.Join(parent, "original"), path)
+					if err != nil {
+						t.Skipf("symlinks unavailable: %v", err)
+					}
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			err = removeOwnedProjectDirectory(path, owned)
+			if replacement == "none" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("owned empty directory remains: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("unsafe cleanup succeeded")
+			}
+			if _, err := os.Lstat(path); err != nil {
+				t.Fatalf("remaining entry was removed: %v", err)
+			}
+			if replacement == "nonempty" {
+				data, err := os.ReadFile(filepath.Join(path, "keep"))
+				if err != nil || string(data) != "keep" {
+					t.Fatalf("remaining content changed: %q, %v", data, err)
+				}
+			}
+		})
+	}
+}
+
+func TestOptionalHierarchyAndRecursiveTasks(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "project")
+	if err := InitProject(root, "project", "Project"); err != nil {
+		t.Fatal(err)
+	}
+	create := func(parent, kind, title string) string {
+		t.Helper()
+		id, err := CreateItem(root, parent, NewItem{Type: kind, Title: title})
+		if err != nil {
+			t.Fatalf("create %s under %s: %v", kind, parent, err)
+		}
+		return id
+	}
+	epic := create("project", "epic", "Epic")
+	directFeature := create("project", "feature", "Direct feature")
+	epicFeature := create(epic, "feature", "Epic feature")
+	for _, parent := range []string{"project", epic, directFeature, epicFeature} {
+		task := create(parent, "task", "Task")
+		subtask := create(task, "task", "Subtask")
+		create(subtask, "task", "Nested subtask")
+	}
+	if err := ValidateProject(root); err != nil {
+		t.Fatalf("new hierarchy is invalid: %v", err)
+	}
+}
+
 func TestCreateRejectsInvalidItems(t *testing.T) {
 	root := t.TempDir()
 	writeObject(t, root, "project.md", "project", "project")
@@ -78,8 +166,8 @@ func TestCreateRejectsInvalidItems(t *testing.T) {
 		want   error
 	}{
 		{"missing parent", "missing", NewItem{Type: "epic", Title: "Epic"}, ErrItemNotFound},
-		{"task directly under project", "project", NewItem{Type: "task", Title: "Task"}, ErrInvalidItem},
-		{"feature directly under project", "project", NewItem{Type: "feature", Title: "Feature"}, ErrInvalidItem},
+		{"legacy task list", "project", NewItem{Type: "list", Title: "List"}, ErrInvalidItem},
+		{"unknown type", "project", NewItem{Type: "unknown", Title: "Unknown"}, ErrInvalidItem},
 		{"empty title", "project", NewItem{Type: "epic", Title: "  "}, ErrInvalidItem},
 		{"title too long", "project", NewItem{Type: "epic", Title: strings.Repeat("x", MaxTitleRunes+1)}, ErrInvalidItem},
 		{"description too long", "project", NewItem{Type: "epic", Title: "Epic", Description: strings.Repeat("x", MaxDescriptionBytes+1)}, ErrInvalidItem},
@@ -119,8 +207,7 @@ func TestPlanningFieldsOnEveryWorkItem(t *testing.T) {
 	}{
 		{"project", "epic", "", "", ""},
 		{"epic", "feature", "", "", ""},
-		{"feature", "list", "", "", ""},
-		{"list", "task", "", "", "2028-03-10"},
+		{"feature", "task", "", "", "2028-03-10"},
 		{"project", "milestone", "", "", "2028-03-12"},
 		{"project", "event", "2028-03-01T10:00:00Z", "2028-03-01T11:00:00Z", ""},
 	} {

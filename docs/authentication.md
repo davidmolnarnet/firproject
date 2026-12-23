@@ -57,8 +57,77 @@ firproject serve --auth-file /private/fir/accounts.json /absolute/path/to/your/p
 In account mode, there is no shared access-code login or automatic account
 registration. The authentication file is bound to the canonical project
 directory, so it cannot accidentally grant access to another project.
+Authentication file paths resolve symbolic links in parent directories before
+processing `..`; the final file must not itself be a symbolic link. Its actual
+location must be outside the project. On Windows, use an absolute path or a
+normal relative path, not a drive-relative or root-relative path.
+If an older preview used a path whose cleaned and actual locations differ,
+review the intended file and project binding before restarting; use unambiguous
+paths and preserve the existing configuration.
 
 ### Project roles and account operations
+
+The roles below describe the current preview only. The agreed MVP roles are
+system administrator, project administrator, and project member with editing
+access; an MVP read-only role is not planned. Project administrators can add
+and remove existing accounts as project members. Only system administrators
+create, disable, and recover application accounts and assign or revoke system
+administrator roles; at least one active system administrator must remain.
+Both system administrators and relevant project administrators can assign and revoke project
+administrators. System administrators have no automatic application access to
+projects but can assign themselves; this is not a confidentiality boundary
+against them. Project members can read, create, and edit project items, comment,
+upload attachments, and track their own time. Project administrators manage
+general project settings and can archive or delete projects. Archived projects
+remain readable but cannot be changed until restored. Deleted projects first
+enter recoverable trash; permanent deletion separately requires the project name
+and confirmation. Projects remain there until a project administrator restores
+or permanently deletes them. Existing project Git and system backups remain and
+may retain deleted content. Operational recovery details need agreement.
+Users may change their local password with their
+current password; only system administrators can recover accounts. These
+decisions are not yet implemented. The first MVP is a fresh installation and
+does not require preview-account migration; warn operators to preserve any
+preview data they need before reset. Remaining permissions still need agreement.
+Filesystem access remains outside application authorization.
+
+#### Agreed MVP permissions (planned)
+
+Initial installation will create the first system administrator using a local
+web setup and a one-time code supplied in the terminal. This is planned and
+does not exist in the current preview.
+
+The project roles below apply only within a project where the account has that
+role. A system administrator is not automatically a project member, but may
+assign themselves a project role. Actions must be checked on the server and
+permission changes must be audited.
+
+| Action | System administrator | Project administrator | Project member |
+| --- | --- | --- | --- |
+| Create a project | Yes, if active; creator becomes its administrator | Yes, if active | Yes, if active |
+| Read, create, and edit project content; comment and upload attachments | Only with a project role | Yes | Yes |
+| Track own time | Only with a project role | Yes | Yes |
+| Add or remove existing project members | Through an appropriate project role | Yes | No |
+| Assign or revoke project administrators | Yes | Yes, for their project | No |
+| Manage general project settings; archive, restore, or delete project | Only with a project-administrator role | Yes | No |
+| Manage project Git backup | Yes | Yes, for their project | No |
+| Create, disable, or recover application accounts | Yes | No | No |
+| Assign or revoke system administrators | Yes | No | No |
+| Manage full-system backup and restore | Yes | No | No |
+| View system and all project audit events | Yes | No | No |
+| View audit events for their own projects | Yes | Yes | No |
+| Change own local password using current password | Yes | Yes | Yes |
+
+Never remove, revoke, or disable the last active project administrator without
+first assigning a replacement, including when disabling affects multiple
+projects. Never remove, revoke, or disable the last active system administrator.
+Archived projects are readable but not editable until restored.
+Deletion first moves a project to recoverable trash; permanent deletion is a
+separate confirmed action requiring the project name. Existing backups remain
+and may contain deleted content. There is no automatic trash expiry; operational
+recovery details are still open. Backup and audit privileges can expose project
+content or metadata; project roles do
+not form a confidentiality boundary against a system administrator.
 
 Roles apply to the entire project:
 
@@ -172,7 +241,7 @@ types, protocols, requirements, and priorities must be discussed and agreed
 before selecting or implementing additional integrations. No additional
 provider integration has been chosen yet.
 
-See [the development checklist](../README.md#planned-features) for this planned
+See [the development checklist](../AGENTS.md#remaining-work) for this planned
 work and the related administration and security requirements.
 
 ## Planned second-factor authentication

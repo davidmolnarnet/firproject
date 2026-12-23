@@ -12,15 +12,24 @@
   {{else if eq . "board"}}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16"/>
   {{else if eq . "gantt"}}<path d="M4 3v18h17M7 6h7M10 11h10M15 16h6"/>
   {{else if eq . "calendar"}}<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M7 14h2m4 0h2m-8 3h2"/>
+  {{else if eq . "edit"}}<path d="M12 20h9M16 4a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/>
+  {{else if eq . "planning"}}<path d="M4 7h10M18 7h2M4 17h2m4 0h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>
+  {{else if eq . "description"}}<path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/>
+  {{else if eq . "comments"}}<path d="M4 5h16v11H9l-5 4zM8 9h8M8 12h5"/>
+  {{else if eq . "attachment"}}<path d="m8 12 6-6a3 3 0 0 1 4 4l-7 7a5 5 0 0 1-7-7l7-7"/>
+  {{else if eq . "clock"}}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+  {{else if eq . "logout"}}<path d="M10 4H5v16h5m5-12 4 4-4 4m4-4H9"/>
+  {{else if eq . "info"}}<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>
+  {{else if eq . "select"}}<path d="m5 3 13 9-6 1-3 6z"/>
   {{end}}
 </svg>{{end}}
 
 {{define "add-menu"}}
-{{$options := childOptions .Type}}
+{{$options := childOptions .Document.Type}}
 {{if $options}}<details class="add-menu">
-  <summary class="icon-button" aria-label="Add to {{.Title}}" title="Add to {{.Title}}">{{template "icon" "plus"}}</summary>
-  <div class="menu-panel"><span class="menu-label">Add to {{.Title}}</span>
-    {{range $options}}<a href="/new?parent={{$.ID}}&amp;kind={{.Kind}}">{{template "icon" .Kind}}<span>{{.Label}}</span></a>{{end}}
+  <summary class="icon-button" aria-label="Add to {{.Document.Title}}" title="Add to {{.Document.Title}}">{{template "icon" "plus"}}</summary>
+  <div class="menu-panel"><span class="menu-label">Add to {{.Document.Title}}</span>
+    {{range $options}}<a href="/new?parent={{$.Document.ID}}&amp;kind={{.Kind}}{{if $.View}}&amp;view={{$.View}}{{end}}{{if eq $.View "calendar"}}&amp;month={{$.Month}}{{end}}">{{template "icon" .Kind}}<span>{{.Label}}</span></a>{{end}}
   </div>
 </details>{{end}}
 {{end}}
@@ -29,11 +38,11 @@
 {{$node := .Document}}{{$selected := .SelectedID}}{{$children := visibleChildren $node}}
 <li class="tree-node">
   <div class="tree-row">
-    <a class="tree-link{{if eq $node.ID $selected}} is-selected{{end}}" href="/?id={{$node.ID}}"{{if eq $node.ID $selected}} aria-current="page"{{end}}>
+    <a class="tree-link{{if eq $node.ID $selected}} is-selected{{end}}" href="/?id={{$node.ID}}#item-details"{{if eq $node.ID $selected}} aria-current="page"{{end}}>
       <span class="tree-icon type-{{$node.Type}}">{{template "icon" $node.Type}}</span>
       <span class="tree-title">{{$node.Title}}</span>
     </a>
-    {{if .CanEdit}}{{template "add-menu" $node}}{{end}}
+    {{if .CanEdit}}{{template "add-menu" (addMenu $node "" "")}}{{end}}
   </div>
   {{if $children}}<details class="tree-children" open>
     <summary class="tree-toggle" aria-label="Toggle children of {{$node.Title}}" title="Toggle children">{{template "icon" "chevron"}}</summary>
@@ -42,17 +51,23 @@
 </li>
 {{end}}
 
+{{define "workspace-context"}}
+  {{if .View}}<input type="hidden" name="view" value="{{.View}}">{{end}}
+  {{if eq .View "calendar"}}<input type="hidden" name="month" value="{{.Calendar.Month}}">{{end}}
+{{end}}
+
 {{define "project.html"}}
 <!doctype html>
 <html lang="en"{{if ne .Theme "system"}} data-theme="{{.Theme}}"{{end}}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{if eq .View "board"}}Board{{else if eq .View "gantt"}}Gantt{{else if eq .View "calendar"}}Calendar{{else}}{{.Selected.Title}}{{end}} · Fir Project</title>
+  <title>{{if eq .View "board"}}Board{{else if eq .View "gantt"}}Gantt{{else if eq .View "calendar"}}Calendar{{else}}{{.Selected.Title}}{{end}} · FirProject</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#workspace-main">Skip to project view</a>
   <header class="topbar">
     <a class="brand" href="/"><span class="brand-mark">{{template "icon" "project"}}</span><span>fir<span class="brand-light">project</span></span></a>
     <div class="top-actions">
@@ -60,7 +75,8 @@
       {{if .Accounts}}<span class="account-label">{{.UserID}} · {{.Role}}</span>{{end}}
       <form class="theme-form" method="post" action="/theme">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        {{if .View}}<input type="hidden" name="view" value="{{.View}}">{{else}}<input type="hidden" name="id" value="{{.Selected.ID}}">{{end}}
+        {{if .View}}<input type="hidden" name="view" value="{{.View}}">{{end}}
+        {{if .HasSelection}}<input type="hidden" name="id" value="{{.Selected.ID}}">{{end}}
         {{if eq .View "calendar"}}<input type="hidden" name="month" value="{{.Calendar.Month}}">{{end}}
         <label for="theme">Theme</label>
         <select id="theme" name="theme">
@@ -70,24 +86,28 @@
         </select>
         <button type="submit">Apply</button>
       </form>
-      <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="sign-out" type="submit">Sign out</button></form>
+      <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="sign-out" type="submit">{{template "icon" "logout"}} Sign out</button></form>
     </div>
   </header>
   <div class="workspace">
     <aside class="sidebar">
-      <p class="section-label">WORKSPACE</p>
+      <p class="section-label">CURRENT PROJECT</p>
+      <div class="workspace-project"><span class="tree-icon type-project">{{template "icon" "project"}}</span><strong>{{.Project.Title}}</strong></div>
+      <p class="section-label project-label">PROJECT VIEWS</p>
+      {{$selected := ""}}{{if .HasSelection}}{{$selected = .Selected.ID}}{{end}}
       <nav class="workspace-nav" aria-label="Project views">
-        <a href="/"{{if and (not .View) (eq .Selected.ID .Project.ID)}} aria-current="page"{{end}}>{{template "icon" "project"}}<span>Overview</span></a>
-        <a href="/?view=board"{{if eq .View "board"}} aria-current="page"{{end}}>{{template "icon" "board"}}<span>Board</span></a>
-        <a href="/?view=gantt"{{if eq .View "gantt"}} aria-current="page"{{end}}>{{template "icon" "gantt"}}<span>Gantt</span></a>
-        <a href="/?view=calendar"{{if eq .View "calendar"}} aria-current="page"{{end}}>{{template "icon" "calendar"}}<span>Calendar</span></a>
+        <a href="{{workspaceURL "" $selected ""}}"{{if not .View}} aria-current="page"{{end}}><span class="nav-icon nav-overview">{{template "icon" "project"}}</span><span>Overview</span></a>
+        <a href="{{workspaceURL "board" $selected ""}}"{{if eq .View "board"}} aria-current="page"{{end}}><span class="nav-icon nav-board">{{template "icon" "board"}}</span><span>Board</span></a>
+        <a href="{{workspaceURL "gantt" $selected ""}}"{{if eq .View "gantt"}} aria-current="page"{{end}}><span class="nav-icon nav-gantt">{{template "icon" "gantt"}}</span><span>Gantt</span></a>
+        <a href="{{workspaceURL "calendar" $selected .Calendar.Month}}"{{if eq .View "calendar"}} aria-current="page"{{end}}><span class="nav-icon nav-calendar">{{template "icon" "calendar"}}</span><span>Calendar</span></a>
       </nav>
-      <p class="section-label project-label">PROJECT HIERARCHY</p>
-      <nav aria-label="Project hierarchy"><ul class="tree">{{template "node" (treeNode .Project (ifBoardSelected .View .Selected.ID) .CanEdit)}}</ul></nav>
+      <p class="sidebar-notice">Local preview only.<br>Not production-ready.</p>
     </aside>
-    <main class="main">
+    <main class="main" id="workspace-main" tabindex="-1">
       {{if .Backup}}<section class="backup-notice" aria-label="Git backup status" role="status">
-        {{if .Backup.Failed}}<strong>Git backup needs attention.</strong> Project changes remain saved locally. Check the server output; backup will retry.
+        {{if .Backup.Failed}}<strong>Git backup needs attention.</strong> Project changes remain saved locally.
+        {{if .Backup.RecoveryRequired}}A previous backup needs review. Ask the operator to stop all servers using the backup repository and follow the Git backup recovery instructions. Preserve recovery data, the working snapshot, and the Git index; do not reset or delete them before inspection.
+        {{else}}Check the server output; backup will retry.{{end}}
         {{else if .Backup.Pending}}Git backup pending.
         {{else}}Git backup is up to date.{{end}}
         {{if .Backup.LastSave}}<span>Last successful backup: {{.Backup.LastSave}}</span>{{end}}
@@ -100,14 +120,19 @@
       <div class="breadcrumbs"><a href="/">{{.Project.Title}}</a><span>/</span><span>Board</span></div>
       <div class="content board-content">
         <div class="board-heading"><div><p class="eyebrow">PROJECT VIEW</p><h1>Task board</h1><p class="muted">{{if .CanEdit}}Drag tasks or use their status control to change the board.{{else}}Your viewer role provides read-only access.{{end}}</p></div></div>
-        {{if .Board}}<div class="board" aria-label="Tasks by status">
+        {{if .Board}}<div class="board" role="region" aria-label="Tasks by status" tabindex="0">
           {{range .Board}}<section class="board-column" data-status="{{.StatusValue}}"><h2>{{.Status}} <span>{{len .Tasks}}</span></h2>
             {{range .Tasks}}<article class="board-card"{{if $.CanEdit}} draggable="true"{{end}} data-task-id="{{.ID}}">
-              <a href="/?id={{.ID}}"><span class="board-card-title">{{template "icon" "task"}} {{.Title}}</span><span class="board-card-meta">{{.ListTitle}}{{if .Due}} · Due {{.Due}}{{end}}</span></a>
+              <a class="board-card-link{{if and $.HasSelection (eq .ID $.Selected.ID)}} is-selected{{end}}" href="{{workspaceURL "board" .ID ""}}#item-details"{{if and $.HasSelection (eq .ID $.Selected.ID)}} aria-current="true"{{end}}><span class="board-card-title">{{template "icon" "task"}} {{.Title}}</span><span class="board-card-meta">{{.ParentTitle}}{{if .Due}} · Due {{.Due}}{{end}}</span></a>
+              {{if or .Priority .Severity}}<div class="board-card-fields">
+                {{if .Priority}}<span class="board-field" data-priority="{{.Priority}}">Priority: {{.Priority}}</span>{{end}}
+                {{if .Severity}}<span class="board-field" data-severity="{{.Severity}}">Severity: {{.Severity}}</span>{{end}}
+              </div>{{end}}
               {{if $.CanEdit}}<form class="board-status-form" method="post" action="/move-status">
                 <input type="hidden" name="csrf" value="{{$.CSRF}}">
                 <input type="hidden" name="id" value="{{.ID}}">
                 <input type="hidden" name="revision" value="{{.Revision}}">
+                {{if $.HasSelection}}<input type="hidden" name="selected" value="{{$.Selected.ID}}">{{end}}
                 <label for="status-{{.ID}}">Status</label>
                 <select id="status-{{.ID}}" name="status">
                   {{if and .Status (ne .Status "open") (ne .Status "in-progress") (ne .Status "done")}}<option value="{{.Status}}" selected>{{.Status}}</option>{{end}}
@@ -118,25 +143,37 @@
                 </select>
                 <button type="submit">Move</button>
               </form>{{end}}
-            </article>{{end}}
+            </article>{{else}}<p class="board-empty">No tasks in this status.</p>{{end}}
           </section>{{end}}
-        </div>{{else}}<div class="empty-card"><strong>No tasks yet</strong><p class="muted">Add a task to a task list to see it here.</p></div>{{end}}
+        </div>{{else}}<div class="empty-card"><strong>No tasks yet</strong><p class="muted">Add a task to your project, epic, or feature to see it here.</p></div>{{end}}
         <p class="preview-notice">Status changes are saved to the task files. Stale moves are rejected; reload the board if a task has changed.</p>
       </div>
       {{else}}
-      <div class="breadcrumbs"><a href="/">{{.Project.Title}}</a><span>/</span><span>{{.Selected.Type}}</span></div>
-      <div class="content">
+      <div class="breadcrumbs"><span>{{.Project.Title}}</span><span>/</span><span>Overview</span></div>
+      <div class="content overview-content">
+        <div class="board-heading"><div><p class="eyebrow">PROJECT VIEW</p><h1>Overview</h1><p class="muted">Browse the project hierarchy and select an item to see its details.</p></div></div>
+        <section class="hierarchy-panel" aria-label="Project hierarchy">
+          <div class="section-heading"><h2 class="section-title">{{template "icon" "list"}} Project hierarchy</h2>{{if .CanEdit}}{{template "add-menu" (addMenu .Project "" "")}}{{end}}</div>
+          <nav aria-label="Project hierarchy"><ul class="tree">{{template "node" (treeNode .Project .Selected.ID .CanEdit)}}</ul></nav>
+        </section>
+      </div>
+      {{end}}
+    </main>
+    <aside class="inspector" id="item-details" aria-label="Selected item details" tabindex="0">
+      {{if .HasSelection}}
+      <div class="inspector-header"><span>ITEM DETAILS</span>{{if .View}}<a href="{{workspaceURL .View "" .Calendar.Month}}" aria-label="Close item details">Close</a>{{end}}</div>
+      <div class="content inspector-content">
         <div class="item-heading">
           <div class="item-symbol type-{{.Selected.Type}}">{{template "icon" .Selected.Type}}</div>
-          <div class="heading-copy"><p class="eyebrow">{{.Selected.Type}}</p><h1>{{.Selected.Title}}</h1></div>
-          {{if .CanEdit}}<a class="edit-link" href="/edit-text?id={{.Selected.ID}}">Edit item</a>
-          <a class="edit-link" href="/edit-planning?id={{.Selected.ID}}">Edit planning</a>
-          {{template "add-menu" .Selected}}{{end}}
+          <div class="heading-copy"><p class="eyebrow">{{.Selected.Type}}</p><h2 class="item-title">{{.Selected.Title}}</h2></div>
+          {{if .CanEdit}}<a class="edit-link" href="/edit-text?id={{.Selected.ID}}{{if .View}}&amp;view={{.View}}{{end}}{{if eq .View "calendar"}}&amp;month={{.Calendar.Month}}{{end}}">{{template "icon" "edit"}} Edit item</a>
+          <a class="edit-link" href="/edit-planning?id={{.Selected.ID}}{{if .View}}&amp;view={{.View}}{{end}}{{if eq .View "calendar"}}&amp;month={{.Calendar.Month}}{{end}}">{{template "icon" "planning"}} Edit planning</a>
+          {{template "add-menu" (addMenu .Selected .View .Calendar.Month)}}{{end}}
         </div>
         <div class="properties">
-          <div><span>Status</span><strong class="status">{{statusLabel .Selected.Status}}</strong></div>
-          <div><span>Priority</span><strong class="field-value">{{if .Selected.Priority}}{{.Selected.Priority}}{{else}}Not set{{end}}</strong></div>
-          <div><span>Severity</span><strong class="field-value">{{if .Selected.Severity}}{{.Selected.Severity}}{{else}}Not set{{end}}</strong></div>
+          <div><span>Status</span><strong class="property-badge" data-status="{{.Selected.Status}}">{{statusLabel .Selected.Status}}</strong></div>
+          <div><span>Priority</span><strong class="property-badge field-value" data-priority="{{.Selected.Priority}}">{{if .Selected.Priority}}{{.Selected.Priority}}{{else}}Not set{{end}}</strong></div>
+          <div><span>Severity</span><strong class="property-badge field-value" data-severity="{{.Selected.Severity}}">{{if .Selected.Severity}}{{.Selected.Severity}}{{else}}Not set{{end}}</strong></div>
           <div><span>Start date</span><strong>{{if .Selected.PlannedStart}}{{.Selected.PlannedStart}}{{else}}Not set{{end}}</strong></div>
           <div><span>Finish date</span><strong>{{if .Selected.PlannedFinish}}{{.Selected.PlannedFinish}}{{else}}Not set{{end}}</strong></div>
           {{if .Selected.Assignees}}<div><span>Participants</span><strong>{{range $i, $v := .Selected.Assignees}}{{if $i}}, {{end}}{{$v}}{{end}}</strong></div>{{end}}
@@ -146,21 +183,50 @@
           {{if .Selected.End}}<div><span>Event end</span><strong>{{.Selected.End}}</strong></div>{{end}}
           {{if .Selected.Due}}<div><span>Deadline</span><strong>{{.Selected.Due}}</strong></div>{{end}}
         </div>
+        {{if .CanEdit}}<details class="inline-editor">
+          <summary>{{template "icon" "planning"}} Edit planning here</summary>
+          <form class="item-form inline-editor-form" method="post" action="/edit-planning">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <input type="hidden" name="id" value="{{.Selected.ID}}">
+            <input type="hidden" name="revision" value="{{.Selected.Revision}}">
+            {{template "workspace-context" .}}
+            {{template "planning-fields" .Selected}}
+            <p class="field-help">Saving reloads the page. Save other drafts first.</p>
+            <div class="form-actions"><button type="submit">Save planning</button></div>
+          </form>
+        </details>{{end}}
         <section class="description">
-          <h2>Description <span>Markdown</span></h2>
+          <h2 class="section-title">{{template "icon" "description"}} Description <span>Markdown</span></h2>
           {{if .Selected.Description}}<pre>{{.Selected.Description}}</pre>{{else}}<p class="muted">No description yet.</p>{{end}}
+          {{if .CanEdit}}<details class="inline-editor">
+            <summary>{{template "icon" "edit"}} Edit title and description here</summary>
+            <form class="item-form inline-editor-form" method="post" action="/edit-text">
+              <input type="hidden" name="csrf" value="{{.CSRF}}">
+              <input type="hidden" name="id" value="{{.Selected.ID}}">
+              <input type="hidden" name="revision" value="{{.Selected.Revision}}">
+              {{template "workspace-context" .}}
+              <label for="inline-title">Title</label>
+              <input id="inline-title" name="title" value="{{.Selected.Title}}" maxlength="200" required>
+              <label for="inline-description">Description <span>Optional · Markdown</span></label>
+              <textarea id="inline-description" name="description" rows="8">
+{{.Selected.Description}}</textarea>
+              <p class="field-help">Maximum 64 KiB of UTF-8 text. Saving reloads the page; save other drafts first.</p>
+              <div class="form-actions"><button type="submit">Save item</button></div>
+            </form>
+          </details>{{end}}
         </section>
         <section class="children">
-          <div class="section-heading"><h2>Items <span>{{len .Items}}</span></h2>{{if .CanEdit}}{{template "add-menu" .Selected}}{{end}}</div>
-          {{range .Items}}<div class="child-row"><a class="child-link" href="/?id={{.ID}}"><span class="tree-icon type-{{.Type}}">{{template "icon" .Type}}</span><span class="child-name">{{.Title}}</span><span class="child-type">{{.Type}}</span></a>{{if $.CanEdit}}{{template "add-menu" .}}{{end}}</div>{{else}}<p class="muted">No items yet.{{if and .CanEdit .AddOptions}} Use the plus icon to add one.{{end}}</p>{{end}}
+          <div class="section-heading"><h2 class="section-title">{{template "icon" "list"}} Items <span>{{len .Items}}</span></h2>{{if .CanEdit}}{{template "add-menu" (addMenu .Selected .View .Calendar.Month)}}{{end}}</div>
+          {{range .Items}}<div class="child-row"><a class="child-link" href="{{workspaceURL $.View .ID $.Calendar.Month}}#item-details"><span class="tree-icon type-{{.Type}}">{{template "icon" .Type}}</span><span class="child-name">{{.Title}}</span><span class="child-type">{{.Type}}</span></a>{{if $.CanEdit}}{{template "add-menu" (addMenu . $.View $.Calendar.Month)}}{{end}}</div>{{else}}<p class="muted">No items yet.{{if and .CanEdit .AddOptions}} Use the plus icon to add one.{{end}}</p>{{end}}
         </section>
         {{template "time-tracking" .}}
         <section class="attachments" aria-label="Attachments">
-          <h2>Attachments <span>{{len .Attachments}}</span></h2>
+          <h2 class="section-title">{{template "icon" "attachment"}} Attachments <span>{{len .Attachments}}</span></h2>
           {{range .Attachments}}<a class="child-row attachment-link" href="/attachment?id={{.ID}}"><span class="tree-icon">{{template "icon" "download"}}</span><span class="child-name">{{.Title}}</span><span>Download</span></a>{{else}}<p class="muted">No attachments yet.</p>{{end}}
           {{if .CanEdit}}<form class="upload-form" method="post" action="/upload" enctype="multipart/form-data">
             <input type="hidden" name="csrf" value="{{.CSRF}}">
             <input type="hidden" name="id" value="{{.Selected.ID}}">
+            {{template "workspace-context" .}}
             <label for="file">Add attachment</label>
             <input id="file" name="file" type="file" required>
             <button type="submit">Upload</button>
@@ -168,7 +234,7 @@
           </form>{{end}}
         </section>
         <section class="comments" id="comments" aria-label="Comments">
-          <h2>Comments <span>{{len .Comments}}</span></h2>
+          <h2 class="section-title">{{template "icon" "comments"}} Comments <span>{{len .Comments}}</span></h2>
           {{range .Comments}}
           <article class="comment" id="{{.ID}}">
             <div class="comment-meta"><strong>{{.Author}}</strong><time datetime="{{.Created}}">{{.Created}}</time></div>
@@ -178,17 +244,22 @@
           {{if .CanEdit}}<form class="item-form comment-form" method="post" action="/comment">
             <input type="hidden" name="csrf" value="{{.CSRF}}">
             <input type="hidden" name="id" value="{{.Selected.ID}}">
+            {{template "workspace-context" .}}
             {{if .CommentError}}<p class="error" id="comment-error" role="alert">{{.CommentError}}</p>{{end}}
             <label for="comment-body">Add a comment</label>
-            <textarea id="comment-body" name="body" rows="4" required aria-describedby="comment-help{{if .CommentError}} comment-error{{end}}"{{if .CommentError}} aria-invalid="true"{{end}}>{{.CommentBody}}</textarea>
+            <textarea id="comment-body" name="body" rows="4" required aria-describedby="comment-help{{if .CommentError}} comment-error{{end}}"{{if .CommentError}} aria-invalid="true"{{end}}>
+{{.CommentBody}}</textarea>
             <p class="field-help" id="comment-help">Maximum 64 KiB of UTF-8 text. {{if .Accounts}}Posted as {{.UserID}}.{{else}}Posted as preview (shared local access, not an individual account).{{end}} Markdown is displayed as plain text.</p>
             <div class="form-actions"><button type="submit">Post comment</button></div>
           </form>{{end}}
         </section>
         <p class="preview-notice">This early preview is local-only and not production-ready. {{if .Accounts}}Account access is managed by the project operator.{{else}}Individual accounts require an authentication configuration.{{end}} {{if not .Backup}}Automatic Git backup is not configured.{{end}}</p>
       </div>
+      {{else}}
+      <div class="inspector-header"><span>ITEM DETAILS</span></div>
+      <div class="inspector-empty"><span class="empty-icon">{{template "icon" "select"}}</span><strong>No item selected</strong><p class="muted">Select an item in this view to see its details here.</p></div>
       {{end}}
-    </main>
+    </aside>
   </div>
 </body>
 </html>

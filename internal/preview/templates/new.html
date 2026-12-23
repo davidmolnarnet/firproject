@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>New {{.Label}} · Fir Project</title>
+  <title>New {{.Label}} · FirProject</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
     <span class="preview-badge">LOCAL PREVIEW</span>
   </header>
   <main class="form-page">
-    <a class="back-link" href="/?id={{.ParentID}}">← Back to {{.ParentTitle}}</a>
+    <a class="back-link" href="{{workspaceURL .View .ParentID .Month}}">← Back to {{.ParentTitle}}</a>
     <section class="form-card">
       <p class="eyebrow">ADD TO {{.ParentTitle}}</p>
       <h1>New {{.Label}}</h1>
@@ -22,10 +22,13 @@
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <input type="hidden" name="parent" value="{{.ParentID}}">
         <input type="hidden" name="kind" value="{{.Kind}}">
+        {{if .View}}<input type="hidden" name="view" value="{{.View}}">{{end}}
+        {{if eq .View "calendar"}}<input type="hidden" name="month" value="{{.Month}}">{{end}}
         <label for="title">Title</label>
         <input id="title" name="title" value="{{.Input.Title}}" maxlength="200" required autofocus>
         <label for="description">Description <span>Optional · Markdown</span></label>
-        <textarea id="description" name="description" rows="6">{{.Input.Description}}</textarea>
+        <textarea id="description" name="description" rows="6">
+{{.Input.Description}}</textarea>
         <p class="field-help">Maximum 64 KiB of UTF-8 text.</p>
         {{template "planning-fields" .Input}}
         {{if eq .Kind "task"}}
@@ -40,7 +43,7 @@
         <label for="end">End time</label><input id="end" name="end" value="{{.Input.End}}" placeholder="2028-03-01T11:00:00+01:00" required>
         <p class="field-help">Use RFC 3339 timestamps with a timezone offset.</p>
         {{end}}
-        <div class="form-actions"><button type="submit">Create {{.Label}}</button><a href="/?id={{.ParentID}}">Cancel</a></div>
+        <div class="form-actions"><button type="submit">Create {{.Label}}</button><a href="{{workspaceURL .View .ParentID .Month}}">Cancel</a></div>
       </form>
     </section>
   </main>

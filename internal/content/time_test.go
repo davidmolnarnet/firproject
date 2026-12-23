@@ -15,10 +15,10 @@ import (
 func TestPersistentTimerOwnershipAndSingleActiveTimer(t *testing.T) {
 	root := t.TempDir()
 	writeObject(t, root, "project.md", "project", "project")
-	list := filepath.Join(root, "lists", "list")
-	writeObject(t, list, "list.md", "list", "list")
+	task := filepath.Join(root, "tasks", "task")
+	writeObject(t, task, "task.md", "task", "task")
 	now := time.Date(2026, 12, 22, 10, 0, 0, 900000000, time.UTC)
-	id, err := StartTimer(root, "list", "test-user", "Working notes", now)
+	id, err := StartTimer(root, "task", "test-user", "Working notes", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestPersistentTimerOwnershipAndSingleActiveTimer(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner, entry, found := ActiveTimer(project, "test-user")
-	if !found || owner.ID != "list" || entry.ID != id || entry.Notes != "Working notes" {
+	if !found || owner.ID != "task" || entry.ID != id || entry.Notes != "Working notes" {
 		t.Fatal("timer did not persist on its owner")
 	}
 	if _, err := StartTimer(root, "project", "test-user", "", now); !errors.Is(err, ErrTimerRunning) {
@@ -36,16 +36,16 @@ func TestPersistentTimerOwnershipAndSingleActiveTimer(t *testing.T) {
 	if _, err := StartTimer(root, "project", "other-user", "", now); err != nil {
 		t.Fatal("different users could not track time independently")
 	}
-	if err := StopTimer(root, "list", id, "other-user", entry.Revision, now.Add(time.Second)); !errors.Is(err, ErrTimeForbidden) {
+	if err := StopTimer(root, "task", id, "other-user", entry.Revision, now.Add(time.Second)); !errors.Is(err, ErrTimeForbidden) {
 		t.Fatal("another author could stop the timer")
 	}
-	if err := StopTimer(root, "list", id, "test-user", "stale", now.Add(time.Second)); !errors.Is(err, ErrConflict) {
+	if err := StopTimer(root, "task", id, "test-user", "stale", now.Add(time.Second)); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale timer stop accepted")
 	}
-	if err := StopTimer(root, "list", id, "test-user", entry.Revision, now.Add(250*time.Millisecond)); err != nil {
+	if err := StopTimer(root, "task", id, "test-user", entry.Revision, now.Add(250*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
-	if err := StopTimer(root, "list", id, "test-user", entry.Revision, now.Add(time.Second)); !errors.Is(err, ErrConflict) {
+	if err := StopTimer(root, "task", id, "test-user", entry.Revision, now.Add(time.Second)); !errors.Is(err, ErrConflict) {
 		t.Fatal("a stopped timer could be stopped a second time")
 	}
 	project, err = LoadProject(root)
@@ -101,6 +101,48 @@ func TestManualTimeValidationAndPreservation(t *testing.T) {
 	}
 	if _, err := StartTimer(root, comment, "user", "", now); !errors.Is(err, ErrItemNotFound) {
 		t.Fatal("timer was attached to a comment")
+	}
+}
+
+func TestTimeNotesRoundTrip(t *testing.T) {
+	for _, tc := range []struct{ name, notes string }{
+		{"empty", ""},
+		{"leading newline", "\nDraft <notes>"},
+		{"mixed line endings", "\r\nFirst\nSecond\rThird\r\n"},
+		{"whitespace", "\n\n  \n"},
+		{"escaped characters", "quotes: \" \\ \x00 \u00e1"},
+	} {
+		for _, kind := range []string{"manual", "timer"} {
+			t.Run(tc.name+"/"+kind, func(t *testing.T) {
+				root := t.TempDir()
+				writeObject(t, root, "project.md", "project", "project")
+				now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+				var id string
+				var err error
+				if kind == "manual" {
+					id, err = AddTime(root, "project", "user", tc.notes, now.Add(-time.Hour), now, now)
+				} else {
+					id, err = StartTimer(root, "project", "user", tc.notes, now)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				project, err := LoadProject(root)
+				if err != nil || len(project.TimeEntries) != 1 || project.TimeEntries[0].Notes != tc.notes {
+					t.Fatalf("time notes did not round-trip: %+v, %v", project.TimeEntries, err)
+				}
+				if kind == "timer" {
+					err = StopTimer(root, "project", id, "user", project.TimeEntries[0].Revision, now.Add(time.Second))
+					if err != nil {
+						t.Fatal(err)
+					}
+					project, err = LoadProject(root)
+					if err != nil || len(project.TimeEntries) != 1 || project.TimeEntries[0].Notes != tc.notes {
+						t.Fatalf("stopping timer altered notes: %+v, %v", project.TimeEntries, err)
+					}
+				}
+			})
+		}
 	}
 }
 

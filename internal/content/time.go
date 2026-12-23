@@ -73,6 +73,11 @@ func readTimeEntries(path string, seen map[string]string) ([]TimeEntry, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read time entry directory: %w", err)
 		}
+		for _, file := range files {
+			if isWriteStage(file.Name()) {
+				return nil, interruptedWriteError(filepath.Join(location, file.Name()))
+			}
+		}
 		if len(files) != 1 || files[0].Name() != "entry.yaml" {
 			return nil, fmt.Errorf("%s: expected only entry.yaml", location)
 		}
@@ -188,7 +193,7 @@ func addTimeEntry(root string, project Document, ownerID string, entry TimeEntry
 	if err := validateTimeEntry(entry); err != nil {
 		return "", fmt.Errorf("%w: %v", ErrInvalidItem, err)
 	}
-	data, err := yaml.Marshal(entry)
+	data, err := encodeTimeEntry(entry)
 	if err != nil {
 		return "", fmt.Errorf("encode time entry: %w", err)
 	}
@@ -228,7 +233,7 @@ func StopTimer(root, ownerID, entryID, author, expected string, now time.Time) e
 		if err := validateTimeEntry(entry); err != nil {
 			return fmt.Errorf("%w: %v; check the server clock", ErrInvalidItem, err)
 		}
-		updated, err := yaml.Marshal(entry)
+		updated, err := encodeTimeEntry(entry)
 		if err != nil {
 			return fmt.Errorf("encode stopped timer: %w", err)
 		}
@@ -240,6 +245,36 @@ func StopTimer(root, ownerID, entryID, author, expected string, now time.Time) e
 		return replaceDocument(directory, "entry.yaml", expected, updated)
 	}
 	return ErrItemNotFound
+}
+
+func encodeTimeEntry(entry TimeEntry) ([]byte, error) {
+	var node yaml.Node
+	if err := node.Encode(entry); err != nil {
+		return nil, err
+	}
+	if node.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("time entry metadata is not a mapping")
+	}
+	for i := 0; i < len(node.Content); i += 2 {
+		if node.Content[i].Value == "notes" {
+			// Node.Encode can normalize multiline strings; restore and quote the original.
+			node.Content[i+1].Value, node.Content[i+1].Style = entry.Notes, yaml.DoubleQuotedStyle
+			break
+		}
+	}
+	data, err := yaml.Marshal(&node)
+	if err != nil {
+		return nil, err
+	}
+	var decoded TimeEntry
+	if err := yaml.Unmarshal(data, &decoded); err != nil {
+		return nil, fmt.Errorf("verify encoded time entry: %w", err)
+	}
+	entry.Revision = ""
+	if decoded != entry {
+		return nil, fmt.Errorf("time entry cannot be encoded without altering data")
+	}
+	return data, nil
 }
 
 func openItemRoot(projectRoot, path string) (*os.Root, error) {

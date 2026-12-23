@@ -1,5 +1,5 @@
 ---
-type: list
+type: feature
 id: launch
 title: Launch
 ---

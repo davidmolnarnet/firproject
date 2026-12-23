@@ -12,7 +12,7 @@ import (
 
 func TestCalendarDatesAndHierarchy(t *testing.T) {
 	project := content.Document{Metadata: content.Metadata{Type: "project", Title: "Project"}, Children: []content.Document{
-		{Metadata: content.Metadata{Type: "list", Title: "List"}, Children: []content.Document{
+		{Metadata: content.Metadata{Type: "feature", Title: "Feature"}, Children: []content.Document{
 			{Metadata: content.Metadata{Type: "task", ID: "parent", Title: "Parent", PlannedStart: "2028-02-28", PlannedFinish: "2028-03-01"}, Children: []content.Document{
 				{Metadata: content.Metadata{Type: "task", ID: "nested", Title: "Nested", Due: "2028-02-29"}},
 				{Metadata: content.Metadata{Type: "comment", ID: "skip", Due: "2028-02-29"}},
@@ -47,7 +47,7 @@ func TestCalendarDatesAndHierarchy(t *testing.T) {
 		t.Fatalf("leap day or partial schedule incorrect: %+v", days[29])
 	}
 	nested := days[29].Entries[1]
-	if nested.ID != "nested" || nested.Path != "Project / List / Parent" || nested.Kind != "deadline" {
+	if nested.ID != "nested" || nested.Path != "Project / Feature / Parent" || nested.Kind != "deadline" {
 		t.Fatalf("nested deadline lost hierarchy: %+v", nested)
 	}
 	event := days[28].Entries[2]
@@ -115,7 +115,7 @@ func TestCalendarRouteAndTheme(t *testing.T) {
 	response, page := request(t, client, http.MethodGet, web.URL+"/?view=calendar&month=2028-02", nil)
 	if response.StatusCode != http.StatusOK || !strings.Contains(page, "February 2028") ||
 		!strings.Contains(page, "First task") || strings.Contains(page, "<img src=x") ||
-		!strings.Contains(page, `href="/?id=first"`) {
+		!strings.Contains(page, `href="/?view=calendar&amp;month=2028-02&amp;id=first#item-details"`) {
 		t.Fatalf("calendar route failed: %d %s", response.StatusCode, page)
 	}
 	response, _ = request(t, client, http.MethodPost, web.URL+"/theme", url.Values{
@@ -128,8 +128,15 @@ func TestCalendarRouteAndTheme(t *testing.T) {
 	if response.StatusCode != http.StatusBadRequest {
 		t.Fatal("invalid month was not reported")
 	}
-	response, _ = request(t, client, http.MethodGet, web.URL+"/?view=calendar&id=first", nil)
-	if response.StatusCode != http.StatusNotFound {
-		t.Fatal("ambiguous calendar route accepted")
+	response, page = request(t, client, http.MethodGet, web.URL+"/?view=calendar&month=2028-02&id=first", nil)
+	if response.StatusCode != http.StatusOK || !strings.Contains(page, "February 2028") ||
+		!strings.Contains(page, "Task body") || !strings.Contains(page, `href="/?view=calendar&amp;month=2028-03&amp;id=first"`) {
+		t.Fatal("calendar selection did not preserve the month and details")
+	}
+	response, _ = request(t, client, http.MethodPost, web.URL+"/theme", url.Values{
+		"csrf": {getCSRF(t, page)}, "theme": {"dark"}, "view": {"calendar"}, "month": {"2028-02"}, "id": {"first"},
+	})
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/?view=calendar&month=2028-02&id=first" {
+		t.Fatal("theme change lost calendar selection")
 	}
 }
