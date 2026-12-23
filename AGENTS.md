@@ -6,6 +6,14 @@
   Aim for a secure, lightweight application with a fast, modern web UI.
 - The official product name is **FirProject**, with this exact casing and no
   space. Preserve existing technical identifiers, commands, and file paths.
+- Design for backward and forward compatibility now. The first published MVP
+  release establishes the baseline; intentional breaking changes are forbidden
+  afterward. Before that release, breaking changes are allowed, but document
+  preview migration/reset steps and never silently discard data. Follow
+  [the compatibility policy](README.md#compatibility-policy), including additive
+  versioned contracts, unknown-field preservation, compatibility modes, and
+  cross-version upgrade/rollback and backup/restore release gates. Compatibility
+  must not weaken security or imply security maintenance of every old binary.
 - Security-first is a mandatory design and development principle. Evaluate
   security implications before implementation, prefer safe defaults and least
   privilege, and never weaken protections for feature speed or convenience.
@@ -19,10 +27,10 @@
   lightweight operation, or intuitive UX.
 - Source code, comments, documentation, and the product UI are in English.
 - Use a hierarchy rather than relying on labels: Project, optional Epic,
-  optional Feature, Task, and recursively nested subtasks. Removing the existing
-  Task List layer is planned, not implemented; preserve existing content until
-  a safe migration is available. Projects also have milestones and events.
-  Items can have multiple participants.
+  optional Feature, Task, and recursively nested subtasks. Remove the existing
+  Task List layer before the first release, documenting preview migration
+  requirements; this is planned, not implemented. Projects also have milestones
+  and events. Items can have multiple participants.
 - Target project-scoped workspaces, each with Overview, Board, Gantt, and Calendar
   views, and allow creating projects from the UI. These changes remain planned.
 - Prefer a three-pane layout and intuitive in-place editing, color-distinguished
@@ -97,58 +105,111 @@
   malware-scanned. Interrupted writes can leave staging entries; inspect them
   before removal as described in the content format documentation.
 
+## MVP release checklist
+
+The first MVP targets small-team HTTPS deployment behind a reverse proxy, with
+a Docker installation path. Retain the existing local-password and OpenID
+Connect modes; additional provider integrations, application-managed TOTP, and
+security-key second factors follow after the MVP.
+
+Keep these release gates synchronized with
+[the README MVP checklist](README.md#mvp-release-checklist). Existing features
+also require release-level verification; unchecked gates do not mean every
+underlying capability is missing. The current local-only restrictions remain
+until the applicable security gates are completed and reviewed.
+
+- [ ] Agree on the initial roles/personas and application/project permission
+  matrix, including administration, recovery, and backup/restore privileges.
+- [ ] Define and version the first-release content, configuration, and backup
+  contracts; freeze baseline fixtures and test compatible evolution and rollback.
+- [ ] Finalize the hierarchy without Task List, retain recursive subtasks, and
+  document any required changes to existing preview projects.
+- [ ] Enforce one authoritative server per project and crash-safe, coordinated
+  writes, including interrupted-write and recovery tests.
+- [ ] Ship a usable three-pane project workspace with project selection/creation,
+  Overview, Board, read-only Gantt and Calendar, themes, and accessible navigation.
+- [ ] Verify core editing and conflict handling, basic in-place editors,
+  planning fields, board moves, owner-local comments and attachments, and
+  persistent timer/manual time tracking end to end.
+- [ ] Provide UI-based local/OIDC account administration, provisioning, password
+  recovery, and server-enforced project permissions; keep shared-code access
+  limited to local preview, never network deployment.
+- [ ] Expose all important post-installation application and project settings
+  through authorized UI menus, without requiring CLI or manual file edits.
+- [ ] Provide UI-managed project Git backup and system backup/restore, with
+  defined backup scope, protected private configuration, visible errors, and
+  verified recovery; keep credentials out of project Git snapshots.
+- [ ] Provide security audit events and an operational status view with visible
+  backup/storage failures, health/readiness checks, and secret-free diagnostics.
+- [ ] Implement and validate HTTPS/reverse-proxy and trusted-host handling,
+  including proxy headers, secure cookies, OIDC redirects, and documented
+  nginx, Caddy, and Traefik deployment examples.
+- [ ] Harden network throttling and session lifecycles; independently review
+  the deployment threat model and resolve release-blocking security findings.
+- [ ] Deliver documented Docker deployment with persistent storage,
+  least-privilege operation, credential rotation, and upgrade/recovery procedures.
+- [ ] Establish a verified deployment/release pipeline, versioned releases,
+  generated release notes, and Docker image publication to Docker Hub.
+- [ ] Pass clean-install, multi-user permission, restart, backup/restore, and
+  compatibility acceptance checks before approving the first deployable release.
+
+Post-MVP work includes advanced field/comment/attachment management, item
+history and trash, search and My work, saved views, notifications, templates,
+recurring tasks, import/export, additional authentication providers and second
+factors, interactive Gantt/dependencies, Google Calendar integration,
+discussion evaluation, and public API/webhook integrations. Preserve the MVP
+contracts as these features are added.
+
 ## Remaining work
 
 Keep this checklist's scope and order synchronized with
-[the README roadmap](README.md#planned-features). Follow the intended development
-order: decisions and foundations, UI and features, then deployment and releases.
-Security-first applies to every item, not only the hardening steps.
+[the README roadmap](README.md#planned-features). First-release foundations and
+delivery come first, followed by capabilities built on the MVP. The MVP release
+gates above define the minimum scope; security-first and compatibility apply
+to every item.
 
 - [ ] Agree on roles and personas, their responsibilities, and the permission
   matrix for application-wide and project-specific actions and settings.
+- [ ] Establish the first-release compatibility baseline for content,
+  configuration, backups, and published interfaces; disallow intentional
+  breaking changes after that release.
 - [ ] Define the deployment threat model and obtain an independent review to
   guide authentication, trust boundaries, and network protections.
-- [ ] Remove Task List as a separate item type; keep tasks and recursively nested
-  subtasks, with a safe migration that preserves existing task-list content.
+- [ ] Remove Task List as a separate item type before the first release; keep
+  tasks and recursively nested subtasks, documenting preview migration steps.
 - [ ] Enforce a single authoritative server per project. External editing while
   serving remains unsupported.
+- [ ] Make writes crash-safe and coordinated, including multi-file operations,
+  interrupted-write recovery, and explicit disk-full/error handling.
+- [ ] Version content formats and migrations, preserve unknown fields, and test
+  backward/forward compatibility, upgrades, backup/restore, and rollback.
 - [ ] Design a clear three-pane layout and explore navigation alternatives to
   the sidebar tree before implementing the redesigned workspace.
 - [ ] Organize workspaces around individual projects, each with its own Overview,
   Board, Gantt, and Calendar views.
 - [ ] Allow creating new projects from the UI, with role-based authorization
   and safe filesystem isolation.
-- [ ] Refine the UI toward state-of-the-art, intuitive UX with in-place editors,
-  color-distinguished fields, helpful icons, and accessible labels.
-- [ ] Extend conflict-aware editing to other existing fields, including
-  participants, task deadlines, and event timestamps.
 - [ ] Add discoverable, role-aware application and project settings menus,
   enforcing the agreed permissions on the server as well as in the UI.
 - [ ] Add operator-friendly account provisioning, administration, and password
   recovery through the UI.
-- [ ] Broaden authentication provider support after discussing and agreeing on
-  provider types, protocols, requirements, and priorities. Do not select or
-  implement additional integrations before that discussion.
-- [ ] Add user-managed TOTP and security-key (WebAuthn/FIDO2) second factors
-  through the UI, with secure enrollment, revocation/replacement, and account
-  recovery for lost authenticators.
-- [ ] Add browser-based project Git backup configuration, administration, and recovery
-  without weakening repository isolation or credential handling.
+- [ ] Add browser-based project Git backup configuration, administration, and
+  recovery without weakening repository isolation or credential handling.
 - [ ] Add UI-based system backup and restore, distinct from project Git backups,
   with role-based authorization and safeguards against accidental data loss.
 - [ ] Move all important post-installation application configuration into the
   authorized UI instead of CLI commands or manual configuration-file edits.
-- [ ] Add comment editing and deletion on each owning item, and complete
-  attachment management with appropriate security controls.
-- [ ] Add interactive Gantt scheduling and task dependencies, preserving nested
-  subtasks and keeping planned dates separate from deadlines and event times.
-- [ ] Add a Google Calendar connector.
-- [ ] Evaluate discussions without separating item comments from their owners.
+- [ ] Refine the UI toward state-of-the-art, intuitive UX with in-place editors,
+  color-distinguished fields, helpful icons, and accessible labels.
+- [ ] Add a security audit log for authentication events, permission changes,
+  exports, and restore operations, with access controls and no logged secrets.
 - [ ] Implement and validate deliberate TLS/reverse-proxy and trusted-host
   configuration to support running behind proxies such as nginx, Caddy, or
   Traefik before enabling network access. This is planned, not current support.
 - [ ] Harden network-facing throttling and review authentication, operations,
   and session lifecycles before enabling network access.
+- [ ] Add an operational status view, visible backup/storage failures,
+  health/readiness endpoints, and structured diagnostics without secrets.
 - [ ] Complete real-infrastructure deployment, backup/restore, and
   credential-rotation guidance, validate recovery, and finish production
   hardening before production use.
@@ -157,9 +218,40 @@ Security-first applies to every item, not only the hardening steps.
 - [ ] Generate release notes for every release.
 - [ ] Create versioned releases.
 - [ ] Publish release Docker images to Docker Hub.
+- [ ] Extend conflict-aware editing to other existing fields, including
+  participants, task deadlines, and event timestamps.
+- [ ] Add per-item change history, reversible edits, and a trash/restore workflow
+  for accidental deletion without requiring a full system restore.
+- [ ] Add comment editing and deletion on each owning item, and complete
+  attachment management with appropriate security controls.
+- [ ] Add a rebuildable local search index while keeping human-readable project
+  files as the authoritative source of data.
+- [ ] Add permission-aware global search across projects, tasks, and comments,
+  plus keyboard-driven quick navigation such as Ctrl+K.
+- [ ] Add a cross-project My work view for assigned, upcoming, overdue, and
+  currently timed tasks.
+- [ ] Add consistent filters and saved views across the relevant project views.
+- [ ] Add item following, mentions, an in-app notification inbox, and optional
+  email digests with user-controlled notification preferences.
+- [ ] Add reusable project and task templates.
+- [ ] Add recurring tasks for routine work and maintenance.
+- [ ] Add import and portable CSV/JSON export, documenting field mappings and
+  unsupported data before transfer; never silently lose content.
+- [ ] Broaden authentication provider support after discussing and agreeing on
+  provider types, protocols, requirements, and priorities. Do not select or
+  implement additional integrations before that discussion.
+- [ ] Add user-managed TOTP and security-key (WebAuthn/FIDO2) second factors
+  through the UI, with secure enrollment, revocation/replacement, and account
+  recovery for lost authenticators.
+- [ ] Add interactive Gantt scheduling and task dependencies, preserving nested
+  subtasks and keeping planned dates separate from deadlines and event times.
+- [ ] Add a Google Calendar connector.
+- [ ] Evaluate discussions without separating item comments from their owners.
+- [ ] Add a versioned public API and webhooks with scoped permissions and safe
+  outbound-request controls, including protection against internal-network access.
 
 These are planned changes, not implemented behavior. Task lists and the current
-navigation remain available until their replacements and migration are ready.
+navigation remain available until their first-release replacements are ready.
 Releases and container images must retain the experimental, local-only, and
 non-production warnings while those limitations remain.
 

@@ -1,5 +1,18 @@
 # Experimental content format
 
+The format may change incompatibly before the first published MVP release,
+including removal of the Task List layer shown below. This document describes
+the current implementation, not that future format. Document preview migration
+or reset steps before making such changes; never silently discard data.
+
+The first release establishes the compatibility baseline. Subsequent format
+evolution must preserve backward and forward compatibility, unknown data on
+round trips, and compatible upgrade/rollback and backup/restore paths. Versioned
+formats and migration behavior must follow
+[the compatibility policy](../README.md#compatibility-policy); these safeguards
+are planned requirements, not a claim that the current experimental format
+already implements them.
+
 Each project is a directory containing `project.md`. Its identifier does not
 depend on the project directory name. Other objects live in directories named
 after their identifiers:

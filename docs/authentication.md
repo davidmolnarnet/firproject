@@ -162,6 +162,10 @@ rejected OIDC sign-ins without logging tokens, passwords, or provider responses.
 
 ## Planned authentication provider coverage
 
+The first deployable MVP retains the existing local-password and OpenID
+Connect modes, with UI-based account administration and recovery. Additional
+provider integrations are post-MVP work.
+
 The goal is to support a broad range of authentication provider types beyond
 the current local-password and OpenID Connect options. The exact provider
 types, protocols, requirements, and priorities must be discussed and agreed
@@ -173,9 +177,12 @@ work and the related administration and security requirements.
 
 ## Planned second-factor authentication
 
-Second-factor authentication is planned, not currently implemented. Users
-should be able to enroll and manage both of the following through their
-security settings in the UI:
+Application-managed second-factor authentication is planned for after the
+first MVP release, not currently implemented or required for that MVP.
+The MVP must still pass its authentication and network-security release gates;
+see [the MVP checklist](../README.md#mvp-release-checklist).
+Users should later be able to enroll and manage both of the following through
+their security settings in the UI:
 
 - TOTP authenticator applications.
 - Security keys using WebAuthn/FIDO2 as a second factor.
