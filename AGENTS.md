@@ -153,7 +153,8 @@ until the applicable security gates are completed and reviewed.
 - [ ] Pass clean-install, multi-user permission, restart, backup/restore, and
   compatibility acceptance checks before approving the first deployable release.
 
-Post-MVP work includes advanced field/comment/attachment management, item
+Post-MVP work includes advanced field/comment/attachment management, optional
+attachment Git LFS support, item
 history and trash, search and My work, saved views, notifications, templates,
 recurring tasks, import/export, additional authentication providers and second
 factors, interactive Gantt/dependencies, Google Calendar integration,
@@ -224,6 +225,10 @@ to every item.
   for accidental deletion without requiring a full system restore.
 - [ ] Add comment editing and deletion on each owning item, and complete
   attachment management with appropriate security controls.
+- [ ] Add optional Git LFS handling for attachment payloads where supported by
+  the backup remote; preserve normal Git operation when LFS is not enabled,
+  verify object upload/download and full backup/restore, and report missing
+  tooling or objects explicitly.
 - [ ] Add a rebuildable local search index while keeping human-readable project
   files as the authoritative source of data.
 - [ ] Add permission-aware global search across projects, tasks, and comments,

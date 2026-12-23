@@ -133,6 +133,18 @@ warning with a force push. Reconcile or choose a new dedicated backup
 destination deliberately. Resolving unexpected remote divergence and modifying
 remote credentials are currently operator tasks, not browser functions.
 
+## Planned attachment Git LFS support
+
+Optional Git LFS handling for attachment payloads is planned after the MVP,
+where the backup remote supports it. It is not currently implemented.
+Non-LFS backups must remain available, and live project attachments must remain
+ordinary files. An LFS backup must verify the actual objects are uploaded and
+retrievable for a complete restore; committing pointer files alone is not
+sufficient. Missing tooling or objects must produce explicit errors.
+
+The current restrictions on Git attributes, filters, and hooks remain in
+effect until an explicit, reviewed LFS integration is implemented.
+
 ## Failure recovery
 
 - Check the UI and server output. Git subprocess output is deliberately
