@@ -191,7 +191,9 @@ These planned capabilities do not relax the current local-only restriction.
 
 ## Still required before network deployment
 
-- A deliberate TLS/reverse-proxy and trusted-host configuration.
+- A deliberate TLS/reverse-proxy and trusted-host configuration, intended to
+  support running behind proxies such as nginx, Caddy, or Traefik. This is
+  planned, not current support.
 - Hardened network-facing throttling and operational/session lifecycle review.
 - Operator-friendly account provisioning, recovery, and administrative UI.
 - Deployment, backup/restore, and credential-rotation guidance covering real

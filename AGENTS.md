@@ -145,7 +145,8 @@ Security-first applies to every item, not only the hardening steps.
 - [ ] Add a Google Calendar connector.
 - [ ] Evaluate discussions without separating item comments from their owners.
 - [ ] Implement and validate deliberate TLS/reverse-proxy and trusted-host
-  configuration before enabling network access.
+  configuration to support running behind proxies such as nginx, Caddy, or
+  Traefik before enabling network access. This is planned, not current support.
 - [ ] Harden network-facing throttling and review authentication, operations,
   and session lifecycles before enabling network access.
 - [ ] Complete real-infrastructure deployment, backup/restore, and
