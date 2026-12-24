@@ -265,6 +265,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.75 ui-monospace,SFMo
 .conflict-values dd{margin:0;overflow-wrap:anywhere}
 .backup-notice{padding:12px 20px;background:var(--badge);border-bottom:1px solid var(--border);font-size:12px;line-height:1.6}
 .backup-notice span{display:block;color:var(--muted)}
+.recovery-notice{padding:12px 20px;background:var(--critical-bg);color:var(--critical-fg);border-bottom:1px solid var(--border);font-size:12px;line-height:1.6}
 .running-timer,.time-entry{padding:14px;border:1px solid var(--border);border-radius:8px;background:var(--panel);margin:12px 0;font-size:12px;overflow-wrap:anywhere}
 .running-timer a{text-decoration:underline}
 .running-timer strong{display:inline-block;font-variant-numeric:tabular-nums;margin-left:8px}

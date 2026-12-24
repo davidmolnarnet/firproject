@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/davidmolnarnet/firproject/internal/backup"
+	"github.com/davidmolnarnet/firproject/internal/content"
 )
 
 type backupState struct {
@@ -61,7 +62,7 @@ func (s *Server) EnableBackup(parent context.Context, directory string) (stop fu
 				err := store.Snapshot(ctx, s.contentMu.RLocker())
 				state.mu.Lock()
 				state.running = false
-				state.lastErr = err
+				state.lastErr = backupResult(err, state.lastErr)
 				if err == nil {
 					state.lastSave = time.Now().UTC()
 				} else {
@@ -96,6 +97,13 @@ func (s *Server) EnableBackup(parent context.Context, directory string) (stop fu
 	}, nil
 }
 
+func backupResult(err, previous error) error {
+	if err != nil && errors.Is(previous, backup.ErrRecoveryRequired) && !errors.Is(err, backup.ErrRecoveryRequired) {
+		return previous
+	}
+	return err
+}
+
 func (s *Server) requestBackup() {
 	if s.backup == nil {
 		return
@@ -103,6 +111,12 @@ func (s *Server) requestBackup() {
 	s.backup.mu.Lock()
 	s.backup.pending = true
 	s.backup.mu.Unlock()
+}
+
+func (s *Server) backupUncertainMutation(err error) {
+	if errors.Is(err, content.ErrWriteRecoveryRequired) {
+		s.requestBackup()
+	}
 }
 
 func (s *Server) backupView() *backupView {

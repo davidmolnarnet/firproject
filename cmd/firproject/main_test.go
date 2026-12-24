@@ -232,6 +232,38 @@ func TestServeProjectLockHelper(t *testing.T) {
 	os.Exit(run(args, os.Stdout, os.Stderr))
 }
 
+func TestFinishProjectLockRetainsRecoveryLock(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "project")
+	if err := content.InitProject(root, "project", "Project"); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := content.AcquireProjectLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := finishProjectLock(lock, true); !errors.Is(err, content.ErrWriteRecoveryRequired) || !strings.Contains(err.Error(), "lock retained") {
+		t.Fatalf("recovery lock was not reported: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"serve", root}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "already in use") {
+		t.Fatalf("restart ignored the retained lock: exit %d, stderr %q", code, stderr.String())
+	}
+	inspection, err := content.InspectRecovery(root)
+	if err != nil || !inspection.LockPresent {
+		t.Fatalf("retained lock not available for inspection: %+v, %v", inspection, err)
+	}
+	if err := os.Remove(filepath.Join(root, content.ProjectLockName)); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := content.AcquireProjectLock(root)
+	if err != nil {
+		t.Fatalf("lock could not be acquired after inspection: %v", err)
+	}
+	if err := finishProjectLock(replacement, false); err != nil {
+		t.Fatalf("normal lock release failed: %v", err)
+	}
+}
+
 func TestServeExcludesSecondProcessAndPreservesCrashLock(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "project")
 	if err := content.InitProject(root, "project", "Project"); err != nil {

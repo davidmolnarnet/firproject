@@ -2,6 +2,7 @@ package content
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -222,13 +223,20 @@ func readDocument(path string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxDocumentSize+1))
+	data, err := readAndCloseDocument(file)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if len(data) > maxDocumentSize {
-		return nil, fmt.Errorf("%s: document exceeds %d bytes", path, maxDocumentSize)
+	return data, nil
+}
+
+func readAndCloseDocument(file io.ReadCloser) ([]byte, error) {
+	data, readErr := io.ReadAll(io.LimitReader(file, maxDocumentSize+1))
+	if readErr == nil && len(data) > maxDocumentSize {
+		readErr = fmt.Errorf("document exceeds %d bytes", maxDocumentSize)
+	}
+	if err := errors.Join(readErr, file.Close()); err != nil {
+		return nil, err
 	}
 	return data, nil
 }

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/davidmolnarnet/firproject/internal/content"
+	"github.com/davidmolnarnet/firproject/internal/fsutil"
 )
 
 const markerName = "fir-backup.json"
@@ -80,25 +81,29 @@ func Open(ctx context.Context, directory, source string) (*Store, error) {
 // Snapshot must be serialized with application writes to the source project.
 // The repository lock coordinates multiple Fir Project servers sharing a backup.
 func (s *Store) Snapshot(ctx context.Context, sourceLock sync.Locker) (err error) {
+	return s.snapshotWithSync(ctx, sourceLock, fsutil.SyncDirectory)
+}
+
+func (s *Store) snapshotWithSync(ctx context.Context, sourceLock sync.Locker, syncDir func(*os.Root, string) error) (err error) {
 	lock := filepath.Join(s.directory, ".git", "fir-backup.lock")
 	if err := os.Mkdir(lock, 0o700); err != nil {
 		return fmt.Errorf("backup repository is busy or its lock needs inspection: %w", err)
 	}
 	lockInfo, err := os.Lstat(lock)
 	if err != nil {
-		return fmt.Errorf("inspect created backup lock; lock needs inspection: %w", err)
+		return fmt.Errorf("%w: inspect created backup lock; lock needs inspection: %w", ErrRecoveryRequired, err)
 	}
 	if !lockInfo.IsDir() {
-		return fmt.Errorf("created backup lock was replaced; lock needs inspection")
+		return fmt.Errorf("%w: created backup lock was replaced; lock needs inspection", ErrRecoveryRequired)
 	}
 	defer func() {
 		info, inspectErr := os.Lstat(lock)
 		if inspectErr != nil {
-			err = errors.Join(err, fmt.Errorf("inspect backup lock before release: %w", inspectErr))
+			err = errors.Join(err, fmt.Errorf("%w: inspect backup lock before release: %w", ErrRecoveryRequired, inspectErr))
 		} else if !info.IsDir() || !os.SameFile(info, lockInfo) {
-			err = errors.Join(err, fmt.Errorf("backup lock was replaced; inspect it before removal"))
+			err = errors.Join(err, fmt.Errorf("%w: backup lock was replaced; inspect it before removal", ErrRecoveryRequired))
 		} else if removeErr := os.Remove(lock); removeErr != nil {
-			err = errors.Join(err, fmt.Errorf("release backup lock: %w", removeErr))
+			err = errors.Join(err, fmt.Errorf("%w: release backup lock: %w", ErrRecoveryRequired, removeErr))
 		}
 	}()
 	if err := checkRepository(ctx, s.directory); err != nil {
@@ -159,7 +164,7 @@ func (s *Store) Snapshot(ctx context.Context, sourceLock sync.Locker) (err error
 		if err := checkBackupStage(stage, stageInfo); err != nil {
 			return err
 		}
-		if err := copyProject(ctx, s.source, stage); err != nil {
+		if err := copyProject(ctx, s.source, stage, syncDir); err != nil {
 			return err
 		}
 		if err := checkBackupStage(stage, stageInfo); err != nil {
@@ -268,10 +273,17 @@ func checkBackupStage(path string, expected os.FileInfo) error {
 }
 
 func removeOwnedBackupStage(path string, expected os.FileInfo) error {
+	return removeOwnedBackupStageWith(path, expected, os.RemoveAll)
+}
+
+func removeOwnedBackupStageWith(path string, expected os.FileInfo, remove func(string) error) error {
 	if err := checkBackupStage(path, expected); err != nil {
 		return err
 	}
-	return os.RemoveAll(path)
+	if err := remove(path); err != nil {
+		return fmt.Errorf("%w: remove backup stage: %w", ErrInterruptedBackup, err)
+	}
+	return nil
 }
 
 func checkInterruptedBackup(directory string) error {
@@ -481,13 +493,26 @@ func removeOwnedRegistryStage(path string, expected os.FileInfo) error {
 	return nil
 }
 
-func copyProject(ctx context.Context, source, destination string) error {
+func copyProject(ctx context.Context, source, destination string, syncDir func(*os.Root, string) error) (err error) {
 	root, err := os.OpenRoot(source)
 	if err != nil {
 		return fmt.Errorf("open backup source: %w", err)
 	}
-	defer root.Close()
-	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
+	defer func() {
+		err = errors.Join(err, root.Close())
+	}()
+	if err := os.MkdirAll(destination, 0o700); err != nil {
+		return fmt.Errorf("create backup stage: %w", err)
+	}
+	destinationRoot, err := os.OpenRoot(destination)
+	if err != nil {
+		return fmt.Errorf("open backup stage: %w", err)
+	}
+	defer func() {
+		err = errors.Join(err, destinationRoot.Close())
+	}()
+	var directories []string
+	err = filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return fmt.Errorf("walk backup source: %w", walkErr)
 		}
@@ -515,7 +540,11 @@ func copyProject(ctx context.Context, source, destination string) error {
 			return filepath.SkipDir
 		}
 		if entry.IsDir() {
-			return os.MkdirAll(filepath.Join(destination, relative), 0o700)
+			if err := os.MkdirAll(filepath.Join(destination, relative), 0o700); err != nil {
+				return err
+			}
+			directories = append(directories, relative)
+			return nil
 		}
 		if !entry.Type().IsRegular() {
 			return fmt.Errorf("backup source must contain only directories and regular files")
@@ -533,6 +562,18 @@ func copyProject(ctx context.Context, source, destination string) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	for i := len(directories) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := syncDir(destinationRoot, directories[i]); err != nil {
+			return fmt.Errorf("sync staged backup directory %q: %w", directories[i], err)
+		}
+	}
+	return ctx.Err()
 }
 
 type contextReader struct {

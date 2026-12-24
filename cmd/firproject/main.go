@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -173,9 +174,10 @@ func serveWithOptions(root, authFile, backupRepo string, port int, stdout, stder
 		fmt.Fprintf(stderr, "lock project: %v\n", err)
 		return 1
 	}
+	var handler *preview.Server
 	defer func() {
-		if err := projectLock.Close(); err != nil {
-			fmt.Fprintf(stderr, "unlock project: %v\n", err)
+		if err := finishProjectLock(projectLock, handler != nil && handler.WriteRecoveryRequired()); err != nil {
+			fmt.Fprintf(stderr, "project lock: %v\n", err)
 			exitCode = 1
 		}
 	}()
@@ -188,7 +190,6 @@ func serveWithOptions(root, authFile, backupRepo string, port int, stdout, stder
 	host := listener.Addr().String()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	var handler *preview.Server
 	var code string
 	logger := log.New(stderr, "preview: ", log.LstdFlags)
 	if authFile != "" {
@@ -260,6 +261,16 @@ func serveWithOptions(root, authFile, backupRepo string, port int, stdout, stder
 		return 1
 	}
 	return 0
+}
+
+func finishProjectLock(lock *content.ProjectLock, needsRecovery bool) error {
+	if !needsRecovery {
+		return lock.Close()
+	}
+	if err := lock.Preserve(); err != nil {
+		return errors.Join(fmt.Errorf("%w: inspect the server lock before restarting", content.ErrWriteRecoveryRequired), err)
+	}
+	return fmt.Errorf("%w: server lock retained; inspect the project before removing it", content.ErrWriteRecoveryRequired)
 }
 
 type drainingHandler struct {

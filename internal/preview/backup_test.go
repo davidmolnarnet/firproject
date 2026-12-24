@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/davidmolnarnet/firproject/internal/backup"
+	"github.com/davidmolnarnet/firproject/internal/content"
 )
 
 func awaitBackup(t *testing.T, server *Server, failed bool) {
@@ -77,6 +78,76 @@ func TestAutomaticBackupCoalescesAndFlushes(t *testing.T) {
 	}
 	if count() != "2" {
 		t.Fatal("shutdown did not flush pending changes")
+	}
+}
+
+func TestUncertainMutationRequestsBackup(t *testing.T) {
+	server := &Server{backup: &backupState{}}
+	for _, err := range []error{nil, content.ErrConflict, content.ErrInvalidItem} {
+		server.backupUncertainMutation(err)
+		if server.backupView().Pending {
+			t.Fatalf("ordinary result scheduled a backup: %v", err)
+		}
+	}
+	server.backupUncertainMutation(errors.Join(content.ErrConflict, content.ErrWriteRecoveryRequired))
+	if !server.backupView().Pending {
+		t.Fatal("uncertain mutation did not schedule a backup")
+	}
+	(&Server{}).backupUncertainMutation(content.ErrWriteRecoveryRequired)
+}
+
+func TestUncertainMutationBackupValidatesSource(t *testing.T) {
+	_, server, _, source, _ := testServer(t)
+	repo := filepath.Join(t.TempDir(), "backup")
+	if err := backup.Init(context.Background(), repo); err != nil {
+		t.Fatal(err)
+	}
+	stop, err := server.EnableBackup(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	awaitBackup(t, server, false)
+
+	server.contentMu.Lock()
+	item, version, err := content.ReadPlanning(source, "first")
+	if err == nil {
+		err = content.UpdateText(source, "first", version, "Published change", item.Description)
+	}
+	server.contentMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.backupUncertainMutation(content.ErrWriteRecoveryRequired)
+	awaitBackup(t, server, false)
+	output, err := exec.Command("git", "-C", repo, "show", "HEAD:projects/project/features/todo/tasks/first/task.md").Output()
+	if err != nil || !strings.Contains(string(output), "Published change") {
+		t.Fatalf("published content was not backed up: %q, %v", output, err)
+	}
+	head, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stage := filepath.Join(source, ".fir-edit-pending")
+	if err := os.WriteFile(stage, []byte("unpublished"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server.backupUncertainMutation(content.ErrWriteRecoveryRequired)
+	awaitBackup(t, server, true)
+	after, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	if err != nil || string(after) != string(head) {
+		t.Fatalf("invalid source changed backup history: %q, %v", after, err)
+	}
+	data, err := os.ReadFile(stage)
+	if err != nil || string(data) != "unpublished" {
+		t.Fatalf("unpublished data was changed: %q, %v", data, err)
+	}
+	if err := os.Rename(stage, filepath.Join(t.TempDir(), "preserved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatalf("final backup after preserving staged data: %v", err)
 	}
 }
 
@@ -194,6 +265,7 @@ func TestBackupViewClearsRecoveryReason(t *testing.T) {
 	if view := server.backupView(); !view.Failed || !view.RecoveryRequired {
 		t.Fatal("wrapped recovery error was not classified")
 	}
+
 	server.backup.lastErr = errors.New("other error")
 	if view := server.backupView(); !view.Failed || view.RecoveryRequired {
 		t.Fatal("unrelated backup error was classified as recovery data")
@@ -201,5 +273,20 @@ func TestBackupViewClearsRecoveryReason(t *testing.T) {
 	server.backup.lastErr = nil
 	if view := server.backupView(); view.Failed || view.RecoveryRequired {
 		t.Fatal("recovery warning was not cleared after success")
+	}
+}
+
+func TestBackupResultRetainsRecoveryUntilSuccess(t *testing.T) {
+	recovery := fmt.Errorf("lock release: %w", backup.ErrRecoveryRequired)
+	busy := errors.New("lock exists")
+	result := backupResult(busy, recovery)
+	if !errors.Is(result, backup.ErrRecoveryRequired) {
+		t.Fatalf("failed retry erased recovery warning: %v", result)
+	}
+	if result := backupResult(busy, nil); !errors.Is(result, busy) || errors.Is(result, backup.ErrRecoveryRequired) {
+		t.Fatalf("ordinary contention was marked as recovery: %v", result)
+	}
+	if result := backupResult(nil, recovery); result != nil {
+		t.Fatalf("successful retry did not clear recovery warning: %v", result)
 	}
 }

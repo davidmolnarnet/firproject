@@ -1,11 +1,18 @@
 package content
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProjectLockExcludesAnotherServer(t *testing.T) {
@@ -38,6 +45,173 @@ func TestProjectLockExcludesAnotherServer(t *testing.T) {
 	if err := second.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestProjectLockAfterUncleanProcessExit(t *testing.T) {
+	args := os.Args
+	if len(args) >= 3 && args[len(args)-2] == "--fir-lock-helper" {
+		root := args[len(args)-1]
+		lock, err := AcquireProjectLock(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".fir-edit-pending"), []byte("unpublished"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintln(os.Stdout, "locked"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadAll(os.Stdin); err != nil {
+			t.Fatal(err)
+		}
+		_ = lock
+		os.Exit(0)
+	}
+
+	root := t.TempDir()
+	writeObject(t, root, "project.md", "project", "project")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestProjectLockAfterUncleanProcessExit$", "--", "--fir-lock-helper", root)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := false
+	t.Cleanup(func() {
+		if !waited {
+			cancel()
+			_ = cmd.Wait()
+		}
+	})
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil || line != "locked\n" {
+		t.Fatalf("child did not acquire the lock: %q, %v", line, err)
+	}
+	if _, err := AcquireProjectLock(root); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("another process acquired the live lock: %v", err)
+	}
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err = cmd.Wait()
+	waited = true
+	if err != nil {
+		t.Fatalf("child exit: %v; stderr: %s", err, stderr.String())
+	}
+	if _, err := AcquireProjectLock(root); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("orphaned lock did not block restart: %v", err)
+	}
+	inspection, err := InspectRecovery(root)
+	if err != nil || !inspection.LockPresent || len(inspection.Stages) != 1 || inspection.Stages[0] != ".fir-edit-pending" {
+		t.Fatalf("recovery inspection = %+v, %v", inspection, err)
+	}
+	if err := ValidateProject(root); !errors.Is(err, ErrWriteRecoveryRequired) {
+		t.Fatalf("interrupted write was not rejected: %v", err)
+	}
+	preserved := filepath.Join(t.TempDir(), "pending")
+	if err := os.Rename(filepath.Join(root, ".fir-edit-pending"), preserved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, ProjectLockName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateProject(root); err != nil {
+		t.Fatalf("project invalid after recovery: %v", err)
+	}
+	data, err := os.ReadFile(preserved)
+	if err != nil || string(data) != "unpublished" {
+		t.Fatalf("recovery data changed: %q, %v", data, err)
+	}
+	lock, err := AcquireProjectLock(root)
+	if err != nil {
+		t.Fatalf("could not lock recovered project: %v", err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProjectLockSyncFailurePreservesLock(t *testing.T) {
+	root := t.TempDir()
+	syncErr := errors.New("directory sync failed")
+	lock, err := acquireProjectLockWithSync(root, func(*os.Root, string) error { return syncErr })
+	if lock != nil || !errors.Is(err, ErrWriteRecoveryRequired) || !errors.Is(err, syncErr) {
+		t.Fatalf("lock sync failure not reported: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ProjectLockName)); err != nil {
+		t.Fatalf("uncertain lock was removed: %v", err)
+	}
+	if _, err := AcquireProjectLock(root); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("uncertain lock did not block another server: %v", err)
+	}
+}
+
+func TestProjectLockRejectsReplacementDuringSync(t *testing.T) {
+	root := t.TempDir()
+	lock, err := acquireProjectLockWithSync(root, func(dir *os.Root, _ string) error {
+		if err := dir.Rename(ProjectLockName, "original-lock"); err != nil {
+			return err
+		}
+		return dir.Mkdir(ProjectLockName, 0o700)
+	})
+	if lock != nil || !errors.Is(err, ErrWriteRecoveryRequired) || !strings.Contains(err.Error(), "replaced") {
+		t.Fatalf("replaced lock was accepted: %v", err)
+	}
+	for _, name := range []string{ProjectLockName, "original-lock"} {
+		if _, err := os.Lstat(filepath.Join(root, name)); err != nil {
+			t.Errorf("%s was removed: %v", name, err)
+		}
+	}
+}
+
+func TestProjectLockPreserveAndReleaseSyncFailure(t *testing.T) {
+	t.Run("preserve", func(t *testing.T) {
+		root := t.TempDir()
+		lock, err := AcquireProjectLock(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lock.Preserve(); err != nil {
+			t.Fatal(err)
+		}
+		if err := lock.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AcquireProjectLock(root); !errors.Is(err, os.ErrExist) {
+			t.Fatalf("preserved lock did not block another server: %v", err)
+		}
+	})
+	t.Run("release sync failure", func(t *testing.T) {
+		root := t.TempDir()
+		syncErr := errors.New("directory sync failed")
+		calls := 0
+		lock, err := acquireProjectLockWithSync(root, func(*os.Root, string) error {
+			calls++
+			if calls == 2 {
+				return syncErr
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lock.Close(); !errors.Is(err, syncErr) || !strings.Contains(err.Error(), "lock was removed") {
+			t.Fatalf("lock release sync failure was not reported: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(root, ProjectLockName)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("released lock still exists: %v", err)
+		}
+	})
 }
 
 func TestProjectLockRejectsUnexpectedContents(t *testing.T) {

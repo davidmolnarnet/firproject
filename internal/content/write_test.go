@@ -137,6 +137,176 @@ func TestStageAndPublishRejectsSyncFailure(t *testing.T) {
 	}
 }
 
+func TestStageDirectorySyncFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		failCall  int
+		wantCalls []string
+		published bool
+	}{
+		{"staging parent", 1, []string{".", "."}, false},
+		{"staging directory", 2, []string{".", ".fir-test-item", "."}, false},
+		{"published collection", 3, []string{".", ".fir-test-item", "items", "."}, true},
+		{"published parent", 4, []string{".", ".fir-test-item", "items", "."}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := t.TempDir()
+			root, err := os.OpenRoot(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			syncErr := errors.New("directory sync failed")
+			var calls []string
+			syncDir := func(_ *os.Root, name string) error {
+				calls = append(calls, name)
+				if len(calls) == tc.failCall {
+					return syncErr
+				}
+				return nil
+			}
+			err = stageAndPublishWithSync(root, "items", "item", "test", func(stage string) error {
+				return os.WriteFile(filepath.Join(path, stage, "data"), []byte("content"), 0o600)
+			}, syncDir)
+			if !errors.Is(err, syncErr) || errors.Is(err, ErrWriteRecoveryRequired) != tc.published {
+				t.Fatalf("unexpected sync error: %v", err)
+			}
+			if !reflect.DeepEqual(calls, tc.wantCalls) {
+				t.Fatalf("sync calls = %v, want %v", calls, tc.wantCalls)
+			}
+			target := filepath.Join(path, "items", "item", "data")
+			data, readErr := os.ReadFile(target)
+			if tc.published {
+				if readErr != nil || string(data) != "content" {
+					t.Fatalf("published content changed: %q, %v", data, readErr)
+				}
+			} else if !errors.Is(readErr, os.ErrNotExist) {
+				t.Fatalf("content was published before sync: %q, %v", data, readErr)
+			}
+			if _, err := os.Lstat(filepath.Join(path, ".fir-test-item")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected staging directory: %v", err)
+			}
+		})
+	}
+}
+
+func TestStageCleanupSyncFailureRequiresRecovery(t *testing.T) {
+	path := t.TempDir()
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	writeErr := errors.New("staged write failed")
+	syncErr := errors.New("cleanup sync failed")
+	calls := 0
+	err = stageAndPublishWithSync(root, "items", "item", "test", func(stage string) error {
+		if err := os.WriteFile(filepath.Join(path, stage, "data"), []byte("content"), 0o600); err != nil {
+			return err
+		}
+		return writeErr
+	}, func(_ *os.Root, name string) error {
+		if name != "." {
+			t.Errorf("unexpected directory sync: %q", name)
+		}
+		calls++
+		if calls == 2 {
+			return syncErr
+		}
+		return nil
+	})
+	if !errors.Is(err, writeErr) || !errors.Is(err, syncErr) || !errors.Is(err, ErrWriteRecoveryRequired) {
+		t.Fatalf("cleanup sync failure did not preserve both errors and require recovery: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("directory sync called %d times, want 2", calls)
+	}
+	for _, name := range []string{".fir-test-item", filepath.Join("items", "item")} {
+		if _, err := os.Lstat(filepath.Join(path, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s unexpectedly exists: %v", name, err)
+		}
+	}
+}
+
+func TestDocumentCleanupSyncFailureRequiresRecovery(t *testing.T) {
+	path := t.TempDir()
+	if err := os.WriteFile(filepath.Join(path, "item.md"), []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	syncErr := errors.New("cleanup sync failed")
+	calls := 0
+	err = replaceDocumentWithSync(root, "item.md", revision([]byte("stale")), []byte("updated"), func(_ *os.Root, name string) error {
+		if name != "." {
+			t.Errorf("unexpected directory sync: %q", name)
+		}
+		calls++
+		if calls == 2 {
+			return syncErr
+		}
+		return nil
+	})
+	if !errors.Is(err, ErrConflict) || !errors.Is(err, syncErr) || !errors.Is(err, ErrWriteRecoveryRequired) {
+		t.Fatalf("cleanup sync failure did not preserve conflict and require recovery: %v", err)
+	}
+	data, readErr := os.ReadFile(filepath.Join(path, "item.md"))
+	if readErr != nil || string(data) != "original" {
+		t.Fatalf("original document changed: %q, %v", data, readErr)
+	}
+	entries, readErr := os.ReadDir(path)
+	if readErr != nil || len(entries) != 1 || entries[0].Name() != "item.md" || calls != 2 {
+		t.Fatalf("unexpected entries or sync calls: %v, %v, %d", entries, readErr, calls)
+	}
+}
+
+func TestReplaceDocumentDirectorySyncFailures(t *testing.T) {
+	for _, failCall := range []int{1, 2} {
+		t.Run(map[int]string{1: "before publication", 2: "after publication"}[failCall], func(t *testing.T) {
+			path := t.TempDir()
+			original := []byte("original")
+			if err := os.WriteFile(filepath.Join(path, "item.md"), original, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			root, err := os.OpenRoot(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			syncErr := errors.New("directory sync failed")
+			calls := 0
+			err = replaceDocumentWithSync(root, "item.md", revision(original), []byte("updated"), func(_ *os.Root, name string) error {
+				if name != "." {
+					t.Errorf("unexpected directory sync: %q", name)
+				}
+				calls++
+				if calls == failCall {
+					return syncErr
+				}
+				return nil
+			})
+			if !errors.Is(err, syncErr) || errors.Is(err, ErrWriteRecoveryRequired) != (failCall == 2) {
+				t.Fatalf("unexpected sync error: %v", err)
+			}
+			want := "original"
+			if failCall == 2 {
+				want = "updated"
+			}
+			got, err := os.ReadFile(filepath.Join(path, "item.md"))
+			if err != nil || string(got) != want {
+				t.Fatalf("document = %q, %v; want %q", got, err, want)
+			}
+			entries, err := os.ReadDir(path)
+			if err != nil || len(entries) != 1 || entries[0].Name() != "item.md" {
+				t.Fatalf("unexpected staging entries: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
 func TestStageAndPublishPreservesReplacedStage(t *testing.T) {
 	for _, writeFails := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before publication", true: "during cleanup"}[writeFails], func(t *testing.T) {

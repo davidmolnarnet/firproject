@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/davidmolnarnet/firproject/internal/fsutil"
 )
 
 // ErrWriteRecoveryRequired means a write or its cleanup needs operator inspection.
@@ -35,6 +37,10 @@ func ensureCollection(root *os.Root, name string) error {
 }
 
 func stageAndPublish(root *os.Root, collection, id, operation string, write func(string) error) (err error) {
+	return stageAndPublishWithSync(root, collection, id, operation, write, fsutil.SyncDirectory)
+}
+
+func stageAndPublishWithSync(root *os.Root, collection, id, operation string, write func(string) error, syncDir func(*os.Root, string) error) (err error) {
 	if err := ensureCollection(root, collection); err != nil {
 		return err
 	}
@@ -49,15 +55,27 @@ func stageAndPublish(root *os.Root, collection, id, operation string, write func
 	if !stageInfo.IsDir() {
 		return fmt.Errorf("%w: created staging directory was replaced", ErrWriteRecoveryRequired)
 	}
+	published := false
 	defer func() {
-		if err != nil {
+		if err != nil && !published {
 			if cleanupErr := removeOwnedStage(root, stage, stageInfo, true); cleanupErr != nil {
 				err = errors.Join(err, fmt.Errorf("%w: remove staging directory: %w", ErrWriteRecoveryRequired, cleanupErr))
+			} else if syncErr := syncDir(root, "."); syncErr != nil {
+				err = errors.Join(err, fmt.Errorf("%w: staging directory was removed but cleanup sync failed: %w", ErrWriteRecoveryRequired, syncErr))
 			}
 		}
 	}()
+	if err := syncDir(root, "."); err != nil {
+		return fmt.Errorf("sync staging parent directory: %w", err)
+	}
 	if err := write(stage); err != nil {
 		return err
+	}
+	if err := checkStage(root, stage, stageInfo); err != nil {
+		return err
+	}
+	if err := syncDir(root, stage); err != nil {
+		return fmt.Errorf("sync staging directory: %w", err)
 	}
 	target := filepath.Join(collection, id)
 	if _, err := root.Lstat(target); err == nil {
@@ -70,6 +88,12 @@ func stageAndPublish(root *os.Root, collection, id, operation string, write func
 	}
 	if err := root.Rename(stage, target); err != nil {
 		return fmt.Errorf("publish item: %w", err)
+	}
+	published = true
+	collectionErr := syncDir(root, collection)
+	parentErr := syncDir(root, ".")
+	if err := errors.Join(collectionErr, parentErr); err != nil {
+		return fmt.Errorf("%w: item was published but directory sync failed: %w", ErrWriteRecoveryRequired, err)
 	}
 	return nil
 }

@@ -143,17 +143,22 @@ func (s *Server) trackTime(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.contentMu.Lock()
-	switch action {
-	case "start":
-		_, err = content.StartTimer(s.root, id, current.author(), input.Notes, now)
-	case "stop":
-		err = content.StopTimer(s.root, id, r.PostForm.Get("entry"), current.author(), r.PostForm.Get("revision"), now)
-	case "manual":
-		_, err = content.AddTime(s.root, id, current.author(), input.Notes, start, finish, now)
-	default:
-		err = fmt.Errorf("%w: invalid time action", content.ErrInvalidItem)
-	}
+	err = s.writeContentLocked(func() error {
+		switch action {
+		case "start":
+			_, err := content.StartTimer(s.root, id, current.author(), input.Notes, now)
+			return err
+		case "stop":
+			return content.StopTimer(s.root, id, r.PostForm.Get("entry"), current.author(), r.PostForm.Get("revision"), now)
+		case "manual":
+			_, err := content.AddTime(s.root, id, current.author(), input.Notes, start, finish, now)
+			return err
+		default:
+			return fmt.Errorf("%w: invalid time action", content.ErrInvalidItem)
+		}
+	})
 	s.contentMu.Unlock()
+	s.backupUncertainMutation(err)
 	status := http.StatusBadRequest
 	switch {
 	case isSafeContentError(err, content.ErrItemNotFound):

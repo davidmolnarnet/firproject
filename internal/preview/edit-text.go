@@ -114,8 +114,11 @@ func (s *Server) editText(w http.ResponseWriter, r *http.Request) {
 		description = item.Description
 	}
 	s.contentMu.Lock()
-	err = content.UpdateText(s.root, id, data.Revision, data.Title, description)
+	err = s.writeContentLocked(func() error {
+		return content.UpdateText(s.root, id, data.Revision, data.Title, description)
+	})
 	s.contentMu.Unlock()
+	s.backupUncertainMutation(err)
 	switch {
 	case isSafeContentError(err, content.ErrConflict):
 		s.contentMu.RLock()

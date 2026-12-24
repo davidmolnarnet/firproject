@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/davidmolnarnet/firproject/internal/fsutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -191,6 +192,10 @@ func updateDocument(projectRoot string, item Document, expected string, meta Met
 }
 
 func replaceDocument(dir *os.Root, filename, expected string, updated []byte) (err error) {
+	return replaceDocumentWithSync(dir, filename, expected, updated, fsutil.SyncDirectory)
+}
+
+func replaceDocumentWithSync(dir *os.Root, filename, expected string, updated []byte, syncDir func(*os.Root, string) error) (err error) {
 	info, err := dir.Lstat(filename)
 	if err != nil {
 		return fmt.Errorf("inspect item document: %w", err)
@@ -211,13 +216,19 @@ func replaceDocument(dir *os.Root, filename, expected string, updated []byte) (e
 	if err != nil {
 		return errors.Join(fmt.Errorf("%w: inspect staged item: %w", ErrWriteRecoveryRequired, err), file.Close())
 	}
+	published := false
 	defer func() {
-		if err != nil {
+		if err != nil && !published {
 			if cleanupErr := removeOwnedStage(dir, stage, stageInfo, false); cleanupErr != nil {
 				err = errors.Join(err, fmt.Errorf("%w: remove staged file: %w", ErrWriteRecoveryRequired, cleanupErr))
+			} else if syncErr := syncDir(dir, "."); syncErr != nil {
+				err = errors.Join(err, fmt.Errorf("%w: staged file was removed but cleanup sync failed: %w", ErrWriteRecoveryRequired, syncErr))
 			}
 		}
 	}()
+	if err := syncDir(dir, "."); err != nil {
+		return errors.Join(fmt.Errorf("sync staging directory: %w", err), file.Close())
+	}
 	_, writeErr := file.Write(updated)
 	if writeErr == nil {
 		if err := file.Chmod(info.Mode().Perm()); err != nil {
@@ -244,6 +255,10 @@ func replaceDocument(dir *os.Root, filename, expected string, updated []byte) (e
 	}
 	if err := dir.Rename(stage, filename); err != nil {
 		return fmt.Errorf("publish item update: %w", err)
+	}
+	published = true
+	if err := syncDir(dir, "."); err != nil {
+		return fmt.Errorf("%w: item update was published but directory sync failed: %w", ErrWriteRecoveryRequired, err)
 	}
 	return nil
 }

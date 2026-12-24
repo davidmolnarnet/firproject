@@ -69,6 +69,8 @@ this does not guarantee crash durability.
 
 Repository operations are serialized with a local lock. A busy repository can
 temporarily show a backup warning on another server; it retries automatically.
+Automated tests cover overlapping snapshots from two projects, a retry, and
+the resulting shared remote history.
 If the lock was replaced, the server reports an error and does not remove the
 replacement. Do not manually remove or replace a lock while a backup is running;
 the identity check does not make concurrent external lock manipulation safe.
@@ -83,10 +85,12 @@ Saves are grouped on a two-second cadence, without indefinitely postponing
 backup during a continuous editing burst. Unchanged snapshots create no
 additional commit. The source read lock is held only while validating and
 copying; remote networking does not block application edits.
-Copied snapshot files are synced before publication. Read, write, sync, or
-close failures prevent the snapshot from being published. Directory entries
-and Git's own storage are not covered by this file-sync step, so it is not a
-complete crash-durability guarantee.
+Copied snapshot files are synced before publication. On Unix, staged directories
+are also synced, from children to parents. Read, write, sync, or close failures
+prevent the snapshot from being published. Publication directory entries and
+Git's own storage are not covered by these sync steps, so they do not provide a
+complete crash-durability guarantee. Staged directory sync is not implemented
+on non-Unix systems.
 
 The project UI shows pending, successful, or failed backup status, including
 the last completed success time in UTC. Reload to refresh this status. A remote
@@ -97,8 +101,18 @@ working snapshot from an interrupted backup, the server validates and commits
 it, preserving that captured state before saving newer project content. If
 staged and working versions differ, or the pending snapshot is invalid, each
 attempt reports an error instead of choosing or overwriting either version.
+If a write may already have been published despite an error, the preview also
+requests a backup. The backup still validates the entire project; it refuses
+to snapshot a project with an interrupted-write entry. A successful snapshot
+does not replace the required inspection of the uncertain write.
 If a prior backup left a private staging or registry entry, subsequent
 snapshots report a failure and leave the entry untouched for manual recovery.
+If removing a backup stage fails, the preview immediately reports that
+recovery is required because the stage may be partially removed.
+The same recovery warning appears if a created backup lock is replaced or
+cannot be inspected or released; ordinary lock contention remains a retryable
+backup failure. After a known recovery error, the recovery warning remains
+visible until a snapshot succeeds; the log still reports each retry's error.
 For these entries and ambiguous or invalid pending snapshots, the preview
 displays a recovery-specific warning without disclosing repository paths or
 entry names; the server log contains the detailed error.

@@ -139,7 +139,16 @@ func TestCommentAndManualTimeDraftsSurviveStorageFailures(t *testing.T) {
 				if kind == "time" && (!strings.Contains(page, `value="2020-01-02T10:00"`) || !strings.Contains(page, `value="2020-01-02T11:00"`)) {
 					t.Fatal("manual time timestamps were not retained")
 				}
+				if failure == "read" {
+					web.Close()
+				}
 				restore()
+				if failure == "read" {
+					web, _, client, _, _ = testServerAt(t, root)
+					signIn(t, client, web.URL)
+					_, page := request(t, client, http.MethodGet, web.URL+"/?view=calendar&month=2028-02&id=first", nil)
+					values.Set("csrf", getCSRF(t, page))
+				}
 				response, _ = request(t, client, http.MethodPost, web.URL+route, values)
 				if response.StatusCode != http.StatusSeeOther {
 					t.Fatalf("draft could not be submitted after recovery: %d", response.StatusCode)

@@ -81,7 +81,7 @@ local web preview, a content validator, and a JSON viewer. Available today:
 - **Structured projects:** optional epics and features, tasks, recursively
   nested subtasks, milestones, and events.
 - **Planning and editing:** titles, descriptions, status, priority, severity,
-  planned dates, and conflict-aware saves.
+  planned dates, basic inline editors, and conflict-aware saves.
 - **Multiple views:** an interactive Kanban board, a read-only Gantt timeline,
   and a monthly calendar.
 - **Single-project workspace:** project navigation on the left, the selected
@@ -296,11 +296,16 @@ yet. Git snapshots include the time records.
   automatic snapshots and displays a recovery warning until safely resolved; see
   [Git backup recovery](docs/git-backup.md#failure-recovery).
   Detected replacement backup stages and source-registry stages are preserved
-  for inspection.
+  for inspection; failed backup-stage cleanup also reports that recovery is
+  required. A replaced or unreleasable backup lock similarly requires review.
+  Concurrent projects sharing a repository retry when its backup lock is busy.
+  A possibly published write also queues a backup, which proceeds only if the
+  project validates; the write still requires inspection.
   Backup and account configuration paths use their actual filesystem locations.
-  Copied snapshot files are synced before publication, but full crash safety
-  is not guaranteed. Restore to a new project directory and validate its
-  content; a separate repository is recommended for resumed backups. See
+  Copied snapshot files and, on Unix, staged directories are synced before
+  publication, but full crash safety is not guaranteed. Restore to a new
+  project directory and validate its content; a separate repository is
+  recommended for resumed backups. See
   [restore instructions](docs/git-backup.md#restore). Slow storage can delay
   the final backup during shutdown.
 - **Interrupted writes:** staging entries and locks may require manual
@@ -308,10 +313,17 @@ yet. Git snapshots include the time records.
   for inspection. Failed project initialization also leaves replaced or
   nonempty directories for inspection. If cleanup fails, the preview reports
   a save error rather than treating it as an ordinary validation or conflict
-  response. When it detects interrupted project writes, it displays recovery
-  guidance without exposing filesystem paths. Preserve any staged data and
-  follow the [recovery instructions](docs/content-format.md#interrupted-write-recovery)
-  before removing anything.
+  response. When a running preview detects an uncertain write, it pauses further
+  project writes and displays recovery guidance without exposing filesystem
+  paths. On shutdown it retains the project lock, blocking another preview
+  until the lock is removed. Inspect the project and lock first. Preserve any
+  staged data and follow the
+  [recovery instructions](docs/content-format.md#interrupted-write-recovery)
+  before removing anything. On Unix, project initialization and content writes
+  also sync affected directories; a sync failure after publication or cleanup
+  requires inspection before retrying. Document read and close errors are
+  reported. Process-exit recovery is tested, but complete crash safety is not
+  guaranteed.
 - **Experimental format:** the on-disk format may change before the first
   release. Do not rely on the preview for production data.
 

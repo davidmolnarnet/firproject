@@ -14,12 +14,22 @@ are planned requirements, not a claim that the current experimental format
 already implements them.
 
 Staged content files, attachment payloads, and document replacements are synced
-before publication; a write, sync, or close error prevents their publication.
-The initial project document is also synced before success, but its directory
-is created in place rather than published as a staged unit. These measures
-improve data durability but are not a complete crash-safety guarantee:
-directory entries are not yet synced, multi-file operations are not fully
-coordinated, and external writers remain unsupported.
+before publication; a file write, sync, or close error prevents their publication.
+Document validation also reports read and close failures instead of accepting an
+incomplete or uncertain read.
+On Unix systems, item, comment, attachment, and time-record creation also syncs
+the staging directory and affected parent directories. Document replacements
+sync their parent directory before and after publication. Initial project
+creation syncs the project and its actual parent directory after writing the
+project document, but creates the project directory in place rather than
+publishing it as a staged unit. A directory sync failure after publication is
+reported as requiring inspection: the change may already be visible and must
+not be blindly retried. Directory sync failures are reported rather than
+silently ignored; filesystems that do not support it cannot use these writes.
+This directory-sync implementation is not available on non-Unix systems.
+These measures improve data durability but are not a complete crash-safety
+guarantee: other operations are not fully synced, multi-file operations are not
+fully coordinated, and external writers remain unsupported.
 If project initialization fails, cleanup removes only an empty directory whose
 identity still matches the recorded directory. Replaced or nonempty entries
 are left for inspection. Identity checks are not atomic and do not make
@@ -240,6 +250,16 @@ it does not make concurrent external changes safe or provide crash safety.
 If cleanup itself fails, the server logs both the original write failure and
 the cleanup failure. The preview reports a server error rather than presenting
 the original failure as an ordinary conflict or validation error.
+On Unix, the parent directory is synced after removing a failed write's staging
+entry. If that sync fails, the removal may not survive a crash; the server
+requires recovery even if the entry is no longer visible.
+The same applies when cleanup removes an empty directory after failed project
+initialization; an uncertain removal requires inspection before retrying.
+When a write requires recovery, the running preview pauses further project
+mutations, shows a read-only warning, and retains supported drafts. On shutdown
+the CLI leaves the server lock in place and exits with an error so another
+preview cannot start without operator action. Stop the server and inspect the
+affected item, any staged data, and the lock before starting it again.
 
 For a read-only list of possible staging entries and the project lock, run:
 
@@ -261,7 +281,10 @@ information.
 
 Each current `serve` process exclusively creates an empty `.fir-server-lock`
 directory at the project root and holds it until HTTP shutdown and any final
-backup finish. The project root itself must be a directory, not a symbolic
+backup finish. On Unix, its parent directory is synced when the lock is created
+and removed; sync failures are reported. This does not guarantee durability on
+every filesystem, and directory syncing is not implemented on non-Unix systems.
+The project root itself must be a directory, not a symbolic
 link, including when a path has trailing separators or `.` components.
 Validation, locking, and recovery inspection reject a project path if
 filesystem resolution differs from its cleaned form, as can happen with a
@@ -274,7 +297,9 @@ server cannot start on the same project, including through a symlinked parent
 path. The lock is not project content and
 is excluded from Git snapshots; a non-empty or symbolic-link lock is invalid.
 On shutdown, the server refuses to remove a lock directory whose identity no
-longer matches the one it created, and reports the failure for inspection.
+longer matches the one it created, or if a write required recovery; it reports
+the failure for inspection. The empty lock does not record why it was retained;
+consult the server output.
 
 The lock coordinates cooperating current preview processes only. It does not
 protect against external editors, older binaries, removal or replacement of
@@ -283,7 +308,9 @@ different hosts against the same project.
 
 An unclean shutdown can leave an orphaned lock and prevent startup. Stop and
 verify that **all** processes and hosts that could use the project have stopped;
-inspect the exact `.fir-server-lock` directory and any staging entries before
-acting. Only if the lock is confirmed orphaned and empty, remove that exact
-directory with `rmdir`, then restart and inspect the project. Never remove a
-non-empty lock or force a lock removal while any server might be active.
+inspect the exact `.fir-server-lock` directory, affected content, and any staging
+entries before acting. Only after inspection, if the lock is confirmed orphaned
+and empty, remove that exact directory with `rmdir`, then restart. Never remove
+a non-empty lock or force a lock removal while any server might be active.
+Automated tests cover an unclean process exit with an orphaned lock and staged
+data, followed by inspection and recovery. They do not simulate power loss.

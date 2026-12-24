@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/davidmolnarnet/firproject/internal/fsutil"
 )
 
 // ProjectLockName is reserved for the running preview's empty lock directory.
@@ -15,6 +17,7 @@ const ProjectLockName = ".fir-server-lock"
 type ProjectLock struct {
 	root *os.Root
 	info os.FileInfo
+	sync func(*os.Root, string) error
 }
 
 func normalizeProjectPath(path string) (string, error) {
@@ -71,6 +74,10 @@ func projectPathWithoutTrailingDots(path string) string {
 
 // AcquireProjectLock fails closed if another server or an orphaned lock exists.
 func AcquireProjectLock(path string) (*ProjectLock, error) {
+	return acquireProjectLockWithSync(path, fsutil.SyncDirectory)
+}
+
+func acquireProjectLockWithSync(path string, syncDir func(*os.Root, string) error) (*ProjectLock, error) {
 	path, err := normalizeProjectPath(path)
 	if err != nil {
 		return nil, err
@@ -93,11 +100,30 @@ func AcquireProjectLock(path string) (*ProjectLock, error) {
 	if !lockInfo.IsDir() {
 		return nil, errors.Join(fmt.Errorf("created project server lock was replaced; lock needs inspection"), root.Close())
 	}
-	return &ProjectLock{root: root, info: lockInfo}, nil
+	if err := syncDir(root, "."); err != nil {
+		return nil, errors.Join(fmt.Errorf("%w: sync project server lock; lock needs inspection: %w", ErrWriteRecoveryRequired, err), root.Close())
+	}
+	current, err := root.Lstat(ProjectLockName)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("%w: inspect project server lock after sync: %w", ErrWriteRecoveryRequired, err), root.Close())
+	}
+	if !current.IsDir() || !os.SameFile(current, lockInfo) {
+		return nil, errors.Join(fmt.Errorf("%w: project server lock was replaced; inspect it before recovery", ErrWriteRecoveryRequired), root.Close())
+	}
+	return &ProjectLock{root: root, info: lockInfo, sync: syncDir}, nil
 }
 
 // Close releases the lock without removing any unexpected contents.
 func (l *ProjectLock) Close() error {
+	return l.release(true)
+}
+
+// Preserve leaves the lock in place so an operator must inspect the project.
+func (l *ProjectLock) Preserve() error {
+	return l.release(false)
+}
+
+func (l *ProjectLock) release(remove bool) error {
 	if l.root == nil {
 		return nil
 	}
@@ -105,8 +131,13 @@ func (l *ProjectLock) Close() error {
 	if err == nil {
 		if !info.IsDir() || !os.SameFile(info, l.info) {
 			err = fmt.Errorf("server lock was replaced or is not a directory; inspect it before removal")
-		} else {
+		} else if remove {
 			err = l.root.Remove(ProjectLockName)
+			if err == nil {
+				if syncErr := l.sync(l.root, "."); syncErr != nil {
+					err = fmt.Errorf("lock was removed but directory sync failed: %w", syncErr)
+				}
+			}
 		}
 	}
 	closeErr := l.root.Close()

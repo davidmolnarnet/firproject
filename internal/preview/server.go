@@ -45,53 +45,55 @@ type session struct {
 
 // Server is an authenticated project preview for loopback use.
 type Server struct {
-	root        string
-	host        string
-	sessionName string
-	loginName   string
-	codeHash    [32]byte
-	log         *log.Logger
-	templates   *template.Template
-	css         []byte
-	js          []byte
-	mu          sync.Mutex
-	contentMu   sync.RWMutex
-	sessions    map[string]session
-	attempts    []time.Time
-	accountPath string
-	accounts    *identity.Config
-	dummyHash   []byte
-	oidc        *oidcAuthentication
-	pendingOIDC map[string]oidcAttempt
-	backup      *backupState
+	root          string
+	host          string
+	sessionName   string
+	loginName     string
+	codeHash      [32]byte
+	log           *log.Logger
+	templates     *template.Template
+	css           []byte
+	js            []byte
+	mu            sync.Mutex
+	contentMu     sync.RWMutex
+	writesBlocked bool
+	sessions      map[string]session
+	attempts      []time.Time
+	accountPath   string
+	accounts      *identity.Config
+	dummyHash     []byte
+	oidc          *oidcAuthentication
+	pendingOIDC   map[string]oidcAttempt
+	backup        *backupState
 }
 
 type pageData struct {
-	Project      content.Document
-	Selected     content.Document
-	Items        []content.Document
-	Comments     []pageComment
-	Attachments  []content.Document
-	AddOptions   []childOption
-	CSRF         string
-	Theme        string
-	View         string
-	Month        string
-	Board        []boardColumn
-	Gantt        ganttData
-	Calendar     calendarData
-	CommentBody  string
-	CommentError string
-	CanEdit      bool
-	Accounts     bool
-	UserID       string
-	Role         string
-	Backup       *backupView
-	HasSelection bool
-	Time         timeData
-	TimeInput    timeInput
-	TimeError    string
-	DraftKind    string
+	Project       content.Document
+	Selected      content.Document
+	Items         []content.Document
+	Comments      []pageComment
+	Attachments   []content.Document
+	AddOptions    []childOption
+	CSRF          string
+	Theme         string
+	View          string
+	Month         string
+	Board         []boardColumn
+	Gantt         ganttData
+	Calendar      calendarData
+	CommentBody   string
+	CommentError  string
+	CanEdit       bool
+	Accounts      bool
+	UserID        string
+	Role          string
+	Backup        *backupView
+	HasSelection  bool
+	Time          timeData
+	TimeInput     timeInput
+	TimeError     string
+	DraftKind     string
+	WriteRecovery bool
 }
 
 type recoveryPageData struct {
@@ -544,6 +546,13 @@ func (s *Server) projectPage(w http.ResponseWriter, r *http.Request, id string, 
 	data.Backup = s.backupView()
 	s.contentMu.RLock()
 	defer s.contentMu.RUnlock()
+	data.WriteRecovery = s.writesBlocked
+	if data.WriteRecovery {
+		if s.renderRecoveryDraft(w, id, data, http.StatusInternalServerError, writesPausedNotice) {
+			return
+		}
+		data.CanEdit = false
+	}
 	project, err := content.LoadProject(s.root)
 	if err != nil {
 		s.projectPageError(w, id, data, "load project", err)
@@ -667,8 +676,14 @@ func (s *Server) addComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.contentMu.Lock()
-	commentID, err := content.AddComment(s.root, id, current.author(), body)
+	var commentID string
+	err = s.writeContentLocked(func() error {
+		var writeErr error
+		commentID, writeErr = content.AddComment(s.root, id, current.author(), body)
+		return writeErr
+	})
 	s.contentMu.Unlock()
+	s.backupUncertainMutation(err)
 	draft := pageData{Theme: currentTheme(r), View: view, Month: month, DraftKind: "comment", CommentBody: body}
 	if isSafeContentError(err, content.ErrItemNotFound) {
 		s.renderRecoveryDraft(w, id, draft, http.StatusNotFound, "The item was not found.")
@@ -882,8 +897,14 @@ func (s *Server) newItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.contentMu.Lock()
-	id, err := content.CreateItem(s.root, parentID, input)
+	var id string
+	err = s.writeContentLocked(func() error {
+		var writeErr error
+		id, writeErr = content.CreateItem(s.root, parentID, input)
+		return writeErr
+	})
 	s.contentMu.Unlock()
+	s.backupUncertainMutation(err)
 	if isSafeContentError(err, content.ErrInvalidItem) {
 		data.Error = strings.TrimPrefix(err.Error(), content.ErrInvalidItem.Error()+": ")
 		s.renderStatus(w, http.StatusBadRequest, "new.html", data)
@@ -986,8 +1007,11 @@ func (s *Server) editPlanning(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.contentMu.Lock()
-	err = content.UpdatePlanning(s.root, id, data.Revision, data.Input)
+	err = s.writeContentLocked(func() error {
+		return content.UpdatePlanning(s.root, id, data.Revision, data.Input)
+	})
 	s.contentMu.Unlock()
+	s.backupUncertainMutation(err)
 	if isSafeContentError(err, content.ErrConflict) {
 		s.contentMu.RLock()
 		latest, revision, readErr := content.ReadPlanning(s.root, id)
@@ -1055,6 +1079,10 @@ func (s *Server) moveStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	s.contentMu.Lock()
 	defer s.contentMu.Unlock()
+	if s.writesBlocked {
+		s.internalError(w, "move task status", errWritesPaused)
+		return
+	}
 	item, revision, err := content.ReadPlanning(s.root, id)
 	if errors.Is(err, content.ErrItemNotFound) {
 		http.NotFound(w, r)
@@ -1080,7 +1108,11 @@ func (s *Server) moveStatus(w http.ResponseWriter, r *http.Request) {
 		Status: status, Priority: item.Priority, Severity: item.Severity,
 		PlannedStart: item.PlannedStart, PlannedFinish: item.PlannedFinish,
 	}
-	if err := content.UpdatePlanning(s.root, id, revision, fields); isSafeContentError(err, content.ErrConflict) {
+	err = s.writeContentLocked(func() error {
+		return content.UpdatePlanning(s.root, id, revision, fields)
+	})
+	s.backupUncertainMutation(err)
+	if isSafeContentError(err, content.ErrConflict) {
 		http.Error(w, "The task changed since the board was loaded. Reload the board and try again.", http.StatusConflict)
 	} else if isSafeContentError(err, content.ErrInvalidItem) {
 		http.Error(w, "Invalid status", http.StatusBadRequest)
@@ -1139,8 +1171,12 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 	s.contentMu.Lock()
-	_, err = content.AddAttachment(s.root, r.PostForm.Get("id"), files[0].Filename, file)
+	err = s.writeContentLocked(func() error {
+		_, writeErr := content.AddAttachment(s.root, r.PostForm.Get("id"), files[0].Filename, file)
+		return writeErr
+	})
 	s.contentMu.Unlock()
+	s.backupUncertainMutation(err)
 	if err != nil {
 		switch {
 		case isSafeContentError(err, content.ErrAttachmentTooLarge):
@@ -1226,9 +1262,16 @@ func (s *Server) internalError(w http.ResponseWriter, operation string, err erro
 	http.Error(w, contentErrorNotice(err, "The preview could not read or display the project. Check the server output."), http.StatusInternalServerError)
 }
 
-const writeRecoveryNotice = "Project write recovery is required. Copy any draft somewhere safe, then stop the preview. Check the server output and inspect and preserve staged data before retrying."
+const writeRecoveryNotice = "Project write recovery is required; the change may have been published. Copy any draft somewhere safe, then stop the preview. Check the server output, inspect the affected item, and preserve any staged data before retrying."
+
+const writesPausedNotice = "Project writes are paused. This submission was not saved. Copy any draft somewhere safe, then stop the preview. Check the server output, inspect the affected item, and preserve any staged data before restarting."
+
+var errWritesPaused = fmt.Errorf("%w: project writes are paused", content.ErrWriteRecoveryRequired)
 
 func contentErrorNotice(err error, fallback string) string {
+	if errors.Is(err, errWritesPaused) {
+		return writesPausedNotice
+	}
 	if errors.Is(err, content.ErrWriteRecoveryRequired) {
 		return writeRecoveryNotice
 	}
@@ -1237,6 +1280,25 @@ func contentErrorNotice(err error, fallback string) string {
 
 func isSafeContentError(err, target error) bool {
 	return !errors.Is(err, content.ErrWriteRecoveryRequired) && errors.Is(err, target)
+}
+
+// writeContentLocked requires contentMu to be held exclusively.
+func (s *Server) writeContentLocked(write func() error) error {
+	if s.writesBlocked {
+		return errWritesPaused
+	}
+	err := write()
+	if errors.Is(err, content.ErrWriteRecoveryRequired) {
+		s.writesBlocked = true
+	}
+	return err
+}
+
+// WriteRecoveryRequired reports whether project writes were suspended.
+func (s *Server) WriteRecoveryRequired() bool {
+	s.contentMu.RLock()
+	defer s.contentMu.RUnlock()
+	return s.writesBlocked
 }
 
 func sameToken(a, b string) bool {

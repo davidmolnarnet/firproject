@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/davidmolnarnet/firproject/internal/content"
+	"github.com/davidmolnarnet/firproject/internal/fsutil"
 )
 
 func testProject(t *testing.T, id string) string {
@@ -297,6 +298,84 @@ func TestCancelledSnapshotPreservesExistingBackup(t *testing.T) {
 	}
 }
 
+func TestSnapshotDirectorySyncFailurePreservesExistingBackup(t *testing.T) {
+	source, repo := testProject(t, "project"), testRepository(t)
+	store := storeFor(t, repo, source)
+	snapshot(t, store)
+	before := git(t, repo, "rev-parse", "HEAD")
+	changeTitle(t, source, "project", "Newer content")
+	syncErr := errors.New("directory sync failed")
+	err := store.snapshotWithSync(context.Background(), new(sync.Mutex), func(*os.Root, string) error {
+		return syncErr
+	})
+	if !errors.Is(err, syncErr) || !strings.Contains(err.Error(), "sync staged backup directory") {
+		t.Fatalf("directory sync failure was not reported: %v", err)
+	}
+	if git(t, repo, "rev-parse", "HEAD") != before || git(t, repo, "status", "--porcelain") != "" {
+		t.Fatal("failed directory sync changed the existing backup")
+	}
+	if err := checkInterruptedBackup(repo); err != nil {
+		t.Fatalf("failed snapshot left a recovery stage: %v", err)
+	}
+	snapshot(t, store)
+	if !strings.Contains(git(t, repo, "show", "HEAD:projects/project/project.md"), "Newer content") {
+		t.Fatal("backup did not resume after the sync failure")
+	}
+}
+
+func TestSnapshotCancellationDuringDirectorySyncPreservesExistingBackup(t *testing.T) {
+	source, repo := testProject(t, "project"), testRepository(t)
+	store := storeFor(t, repo, source)
+	snapshot(t, store)
+	before := git(t, repo, "rev-parse", "HEAD")
+	changeTitle(t, source, "project", "Newer content")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	err := store.snapshotWithSync(ctx, new(sync.Mutex), func(*os.Root, string) error {
+		calls++
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("cancellation during sync: calls %d, error %v", calls, err)
+	}
+	if git(t, repo, "rev-parse", "HEAD") != before || git(t, repo, "status", "--porcelain") != "" {
+		t.Fatal("cancelled directory sync changed the existing backup")
+	}
+	snapshot(t, store)
+	if !strings.Contains(git(t, repo, "show", "HEAD:projects/project/project.md"), "Newer content") {
+		t.Fatal("backup did not resume after cancellation")
+	}
+}
+
+func TestCopyProjectSyncsDirectoriesChildrenFirst(t *testing.T) {
+	source, destination := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(source, "parent", "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "parent", "child", "file"), []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var synced []string
+	err := copyProject(context.Background(), source, destination, func(root *os.Root, name string) error {
+		synced = append(synced, name)
+		return fsutil.SyncDirectory(root, name)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join("parent", "child"), "parent", "."}
+	if len(synced) != len(want) {
+		t.Fatalf("synced directories %v, want %v", synced, want)
+	}
+	for i := range want {
+		if synced[i] != want[i] {
+			t.Fatalf("synced directories %v, want %v", synced, want)
+		}
+	}
+}
+
 type replacingBackupStageLock struct {
 	t        *testing.T
 	repo     string
@@ -410,6 +489,36 @@ func TestRemoveOwnedBackupStagePreservesReplacement(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(parent, "original")); err != nil {
 		t.Fatalf("original was removed: %v", err)
+	}
+}
+
+func TestRemoveOwnedBackupStageFailureRequiresRecovery(t *testing.T) {
+	parent := t.TempDir()
+	path := filepath.Join(parent, "fir-stage-test")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dataPath := filepath.Join(path, "data")
+	if err := os.WriteFile(dataPath, []byte("recovery data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removeErr := errors.New("remove failed")
+	err = removeOwnedBackupStageWith(path, info, func(got string) error {
+		if got != path {
+			t.Errorf("remove called with %q, want %q", got, path)
+		}
+		return removeErr
+	})
+	if !errors.Is(err, removeErr) || !errors.Is(err, ErrInterruptedBackup) || !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatalf("cleanup failure did not require recovery: %v", err)
+	}
+	data, err := os.ReadFile(dataPath)
+	if err != nil || string(data) != "recovery data" {
+		t.Fatalf("recovery data changed: %q, %v", data, err)
 	}
 }
 
@@ -634,7 +743,7 @@ func TestRestoreEarlierGitSnapshot(t *testing.T) {
 	git(t, repo, "clone", "--no-local", "--", repo, clone)
 	git(t, clone, "checkout", "--detach", previous)
 	restored := filepath.Join(t.TempDir(), "restored-project")
-	if err := copyProject(context.Background(), filepath.Join(clone, "projects", "project"), restored); err != nil {
+	if err := copyProject(context.Background(), filepath.Join(clone, "projects", "project"), restored, fsutil.SyncDirectory); err != nil {
 		t.Fatalf("copy restored project: %v", err)
 	}
 	restoredProject, err := content.LoadProject(restored)
@@ -788,6 +897,72 @@ func TestSharedAndSeparateBackupRepositories(t *testing.T) {
 	snapshot(t, storeFor(t, separate, first))
 	if git(t, separate, "rev-list", "--count", "HEAD") != "1" {
 		t.Fatal("separate per-project repository did not work")
+	}
+}
+
+type blockingBackupSourceLock struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (l *blockingBackupSourceLock) Lock() {
+	close(l.entered)
+	<-l.release
+}
+
+func (l *blockingBackupSourceLock) Unlock() {}
+
+func TestSharedBackupRetriesConcurrentProjectSnapshot(t *testing.T) {
+	repo := testRepository(t)
+	first, second := testProject(t, "first"), testProject(t, "second")
+	firstStore, secondStore := storeFor(t, repo, first), storeFor(t, repo, second)
+	remote := t.TempDir()
+	git(t, remote, "init", "--bare", "--initial-branch=main")
+	git(t, repo, "remote", "add", "origin", remote)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	lock := &blockingBackupSourceLock{entered: make(chan struct{}), release: make(chan struct{})}
+	var release sync.Once
+	done := make(chan error, 1)
+	go func() {
+		defer close(done)
+		done <- firstStore.Snapshot(ctx, lock)
+	}()
+	defer func() {
+		release.Do(func() { close(lock.release) })
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Error("first snapshot did not stop")
+		}
+	}()
+	select {
+	case <-lock.entered:
+	case err := <-done:
+		t.Fatalf("first snapshot stopped before copying: %v", err)
+	case <-ctx.Done():
+		t.Fatalf("first snapshot did not acquire the repository lock: %v", ctx.Err())
+	}
+	if err := secondStore.Snapshot(ctx, new(sync.Mutex)); !errors.Is(err, os.ErrExist) || errors.Is(err, ErrRecoveryRequired) {
+		t.Fatalf("concurrent snapshot was not safely deferred: %v", err)
+	}
+	release.Do(func() { close(lock.release) })
+	if err := <-done; err != nil {
+		t.Fatalf("first snapshot failed: %v", err)
+	}
+	if err := secondStore.Snapshot(ctx, new(sync.Mutex)); err != nil {
+		t.Fatalf("second snapshot did not succeed after retry: %v", err)
+	}
+	for _, id := range []string{"first", "second"} {
+		path := "main:projects/" + id + "/project.md"
+		if !strings.Contains(git(t, remote, "show", path), "Test "+id) {
+			t.Fatalf("remote backup lost project %q", id)
+		}
+	}
+	if git(t, repo, "rev-parse", "HEAD") != git(t, remote, "rev-parse", "refs/heads/main") ||
+		git(t, repo, "status", "--porcelain") != "" {
+		t.Fatal("shared backup history or working tree was not clean after retry")
 	}
 }
 
@@ -983,8 +1158,8 @@ func TestBackupLockAndHooks(t *testing.T) {
 	if err := os.Mkdir(lock, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Snapshot(context.Background(), new(sync.Mutex)); err == nil {
-		t.Fatal("concurrent repository lock was ignored")
+	if err := store.Snapshot(context.Background(), new(sync.Mutex)); err == nil || errors.Is(err, ErrRecoveryRequired) {
+		t.Fatalf("concurrent repository lock was ignored or classified as recovery: %v", err)
 	}
 	if err := os.Remove(lock); err != nil {
 		t.Fatal(err)
@@ -1023,14 +1198,43 @@ func TestBackupPreservesReplacedLock(t *testing.T) {
 	store := storeFor(t, repo, source)
 	lock := filepath.Join(repo, ".git", "fir-backup.lock")
 	err := store.Snapshot(context.Background(), &replacingSourceLock{t: t, path: lock})
-	if err == nil || !strings.Contains(err.Error(), "backup lock was replaced") {
+	if !errors.Is(err, ErrRecoveryRequired) || !strings.Contains(err.Error(), "backup lock was replaced") {
 		t.Fatalf("replaced lock was not reported: %v", err)
 	}
+
 	if info, err := os.Lstat(lock); err != nil || !info.IsDir() {
 		t.Fatalf("replacement lock was not preserved: %v", err)
 	}
 	if err := store.Snapshot(context.Background(), new(sync.Mutex)); err == nil {
 		t.Fatal("second backup ignored the replacement lock")
+	}
+}
+
+type populatedBackupLock struct {
+	t    *testing.T
+	path string
+}
+
+func (l *populatedBackupLock) Lock() {
+	l.t.Helper()
+	if err := os.WriteFile(filepath.Join(l.path, "keep"), []byte("recovery data"), 0o600); err != nil {
+		l.t.Fatal(err)
+	}
+}
+
+func (l *populatedBackupLock) Unlock() {}
+
+func TestBackupLockReleaseFailureRequiresRecovery(t *testing.T) {
+	repo, source := testRepository(t), testProject(t, "project")
+	store := storeFor(t, repo, source)
+	path := filepath.Join(repo, ".git", "fir-backup.lock")
+	err := store.Snapshot(context.Background(), &populatedBackupLock{t: t, path: path})
+	if !errors.Is(err, ErrRecoveryRequired) || !strings.Contains(err.Error(), "release backup lock") {
+		t.Fatalf("lock release failure did not require recovery: %v", err)
+	}
+	data, readErr := os.ReadFile(filepath.Join(path, "keep"))
+	if readErr != nil || string(data) != "recovery data" {
+		t.Fatalf("lock contents changed: %q, %v", data, readErr)
 	}
 }
 

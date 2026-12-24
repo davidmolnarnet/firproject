@@ -39,6 +39,9 @@ func TestContentErrorsNeedingRecoveryAreNotUserErrors(t *testing.T) {
 	if got := contentErrorNotice(content.ErrConflict, "ordinary error"); got != "ordinary error" {
 		t.Errorf("ordinary error got notice %q", got)
 	}
+	if got := contentErrorNotice(errWritesPaused, "ordinary error"); got != writesPausedNotice {
+		t.Errorf("paused write got notice %q", got)
+	}
 }
 
 func TestInterruptedProjectShowsRecoveryNotice(t *testing.T) {
@@ -52,6 +55,85 @@ func TestInterruptedProjectShowsRecoveryNotice(t *testing.T) {
 	if response.StatusCode != http.StatusInternalServerError || !strings.Contains(page, writeRecoveryNotice) ||
 		strings.Contains(page, filepath.Base(stage)) || !strings.Contains(logs.String(), stage) {
 		t.Fatalf("recovery notice missing or exposed private details: %d %s", response.StatusCode, page)
+	}
+}
+
+func TestWriteRecoveryBlocksFurtherMutations(t *testing.T) {
+	web, server, client, root, _ := testServer(t)
+	signIn(t, client, web.URL)
+	if server.WriteRecoveryRequired() {
+		t.Fatal("new preview unexpectedly requires write recovery")
+	}
+	_, page := request(t, client, http.MethodGet, web.URL+"/?id=first", nil)
+	csrf := getCSRF(t, page)
+	_, revision, err := content.ReadPlanning(root, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.contentMu.Lock()
+	err = server.writeContentLocked(func() error { return errors.Join(content.ErrConflict, content.ErrWriteRecoveryRequired) })
+	called := false
+	blockedErr := server.writeContentLocked(func() error {
+		called = true
+		return nil
+	})
+	server.contentMu.Unlock()
+	if !errors.Is(err, content.ErrWriteRecoveryRequired) || !errors.Is(blockedErr, content.ErrWriteRecoveryRequired) || called || !server.WriteRecoveryRequired() {
+		t.Fatalf("recovery state did not block writes: %v, %v, called %t", err, blockedErr, called)
+	}
+
+	for _, tc := range []struct {
+		route, draft string
+		values       url.Values
+	}{
+		{"/new", `value="Retained task"`, url.Values{"parent": {"first"}, "kind": {"task"}, "title": {"Retained task"}}},
+		{"/edit-text", `value="Retained title"`, url.Values{"id": {"first"}, "revision": {revision}, "title": {"Retained title"}, "description": {"Retained body"}}},
+		{"/edit-planning", `<option value="high" selected>`, url.Values{"id": {"first"}, "revision": {revision}, "priority": {"high"}}},
+		{"/comment", "Retained comment", url.Values{"id": {"first"}, "body": {"Retained comment"}}},
+		{"/time", "Retained notes", url.Values{"id": {"first"}, "action": {"manual"}, "started": {"2020-01-02T10:00"}, "finished": {"2020-01-02T11:00"}, "notes": {"Retained notes"}}},
+		{"/time", "Invalid draft notes", url.Values{"id": {"first"}, "action": {"manual"}, "started": {"invalid"}, "notes": {"Invalid draft notes"}}},
+		{"/move-status", "", url.Values{"id": {"first"}, "revision": {revision}, "status": {"done"}}},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			tc.values.Set("csrf", csrf)
+			response, page := request(t, client, http.MethodPost, web.URL+tc.route, tc.values)
+			if response.StatusCode != http.StatusInternalServerError || !strings.Contains(page, writesPausedNotice) ||
+				tc.draft != "" && !strings.Contains(page, tc.draft) {
+				t.Fatalf("blocked write did not retain the draft or show recovery: %d %s", response.StatusCode, page)
+			}
+		})
+	}
+	response, page := uploadRequest(t, client, web.URL, csrf, "first", "file.txt", strings.NewReader("attachment"))
+	if response.StatusCode != http.StatusInternalServerError || !strings.Contains(page, writesPausedNotice) {
+		t.Fatalf("attachment upload was not blocked: %d %s", response.StatusCode, page)
+	}
+	response, page = request(t, client, http.MethodGet, web.URL+"/?view=board&id=first", nil)
+	if response.StatusCode != http.StatusOK || !strings.Contains(page, "Project writes are paused.") ||
+		!strings.Contains(page, "Changes are paused until the project has been inspected.") ||
+		strings.Contains(page, "Your viewer role provides read-only access.") ||
+		strings.Contains(page, `draggable="true"`) || strings.Contains(page, `action="/move-status"`) ||
+		strings.Contains(page, `href="/edit-text`) {
+		t.Fatalf("recovery state was not shown as read-only: %d %s", response.StatusCode, page)
+	}
+	project, err := content.LoadProject(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := findDocument(&project, "first")
+	if item == nil || item.Title != "First task" || item.Status != "" || item.Priority != "" || len(item.Children) != 0 || len(item.TimeEntries) != 0 {
+		t.Fatalf("blocked mutations changed the project: %+v", item)
+	}
+}
+
+func TestOrdinaryWriteFailureDoesNotBlockMutations(t *testing.T) {
+	server := &Server{}
+	server.contentMu.Lock()
+	defer server.contentMu.Unlock()
+	if err := server.writeContentLocked(func() error { return content.ErrConflict }); !errors.Is(err, content.ErrConflict) {
+		t.Fatalf("ordinary conflict changed: %v", err)
+	}
+	if err := server.writeContentLocked(func() error { return nil }); err != nil {
+		t.Fatalf("ordinary conflict blocked subsequent write: %v", err)
 	}
 }
 
@@ -72,6 +154,11 @@ func testServer(t *testing.T) (*httptest.Server, *Server, *http.Client, string, 
 	if err := os.WriteFile(filepath.Join(task, "task.md"), []byte("---\ntype: task\nid: first\ntitle: First task\n---\n\nTask body\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return testServerAt(t, root)
+}
+
+func testServerAt(t *testing.T, root string) (*httptest.Server, *Server, *http.Client, string, *bytes.Buffer) {
+	t.Helper()
 	web := httptest.NewUnstartedServer(nil)
 	var logs bytes.Buffer
 	handler, err := New(root, web.Listener.Addr().String(), testCode, log.New(&logs, "", 0))

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/davidmolnarnet/firproject/internal/fsutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -99,6 +100,10 @@ func encodeDocument(meta Metadata, description string) ([]byte, error) {
 
 // InitProject creates a project in a new directory without replacing files.
 func InitProject(path, id, title string) (err error) {
+	return initProjectWithSync(path, id, title, fsutil.SyncDirectory)
+}
+
+func initProjectWithSync(path, id, title string, syncDir func(*os.Root, string) error) (err error) {
 	if !identifierPattern.MatchString(id) {
 		return fmt.Errorf("%w: project id must start with a lowercase letter or digit and contain at most 64 lowercase letters, digits or hyphens", ErrInvalidItem)
 	}
@@ -108,6 +113,23 @@ func InitProject(path, id, title string) (err error) {
 	document, err := encodeDocument(Metadata{Type: "project", ID: id, Title: strings.TrimSpace(title), Status: "open"}, "")
 	if err != nil {
 		return err
+	}
+	parentPath, _ := filepath.Split(projectPathWithoutTrailingDots(path))
+	if parentPath == "" {
+		parentPath = "."
+	}
+	parent, err := os.OpenRoot(parentPath)
+	if err != nil {
+		return fmt.Errorf("open project parent directory: %w", err)
+	}
+	defer func() {
+		if closeErr := parent.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("%w: close project parent directory: %w", ErrWriteRecoveryRequired, closeErr))
+		}
+	}()
+	parentInfo, err := parent.Stat(".")
+	if err != nil {
+		return fmt.Errorf("inspect project parent directory: %w", err)
 	}
 	if err := os.Mkdir(path, 0o700); err != nil {
 		return fmt.Errorf("create project directory: %w", err)
@@ -119,10 +141,11 @@ func InitProject(path, id, title string) (err error) {
 	if !info.IsDir() {
 		return fmt.Errorf("%w: created project directory was replaced", ErrWriteRecoveryRequired)
 	}
+	documentWritten := false
 	defer func() {
-		if err != nil {
-			if cleanupErr := removeOwnedProjectDirectory(path, info); cleanupErr != nil {
-				err = errors.Join(err, fmt.Errorf("%w: inspect the remaining project directory: %w", ErrWriteRecoveryRequired, cleanupErr))
+		if err != nil && !documentWritten {
+			if cleanupErr := cleanupFailedProjectDirectory(path, info, parent, syncDir); cleanupErr != nil {
+				err = errors.Join(err, cleanupErr)
 			}
 		}
 	}()
@@ -130,7 +153,11 @@ func InitProject(path, id, title string) (err error) {
 	if err != nil {
 		return fmt.Errorf("open new project: %w", err)
 	}
-	defer root.Close()
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("%w: close new project directory: %w", ErrWriteRecoveryRequired, closeErr))
+		}
+	}()
 	opened, err := root.Stat(".")
 	if err != nil {
 		return fmt.Errorf("inspect opened project directory: %w", err)
@@ -141,8 +168,21 @@ func InitProject(path, id, title string) (err error) {
 	if err := verifyOwnedProjectDirectory(path, info); err != nil {
 		return err
 	}
+	currentParent, err := os.Stat(parentPath)
+	if err != nil {
+		return fmt.Errorf("inspect project parent directory: %w", err)
+	}
+	if !os.SameFile(parentInfo, currentParent) {
+		return fmt.Errorf("project parent directory was replaced; inspect it before recovery")
+	}
 	if err := writeNewFile(root, "project.md", document); err != nil {
 		return fmt.Errorf("write project: %w", err)
+	}
+	documentWritten = true
+	projectErr := syncDir(root, ".")
+	parentErr := syncDir(parent, ".")
+	if err := errors.Join(projectErr, parentErr); err != nil {
+		return fmt.Errorf("%w: project was created but directory sync failed: %w", ErrWriteRecoveryRequired, err)
 	}
 	return nil
 }
@@ -163,6 +203,16 @@ func removeOwnedProjectDirectory(path string, expected os.FileInfo) error {
 		return err
 	}
 	return os.Remove(path)
+}
+
+func cleanupFailedProjectDirectory(path string, expected os.FileInfo, parent *os.Root, syncDir func(*os.Root, string) error) error {
+	if err := removeOwnedProjectDirectory(path, expected); err != nil {
+		return fmt.Errorf("%w: inspect the remaining project directory: %w", ErrWriteRecoveryRequired, err)
+	}
+	if err := syncDir(parent, "."); err != nil {
+		return fmt.Errorf("%w: project directory was removed but cleanup sync failed: %w", ErrWriteRecoveryRequired, err)
+	}
+	return nil
 }
 
 // CreateItem appends a new item without modifying an existing document.

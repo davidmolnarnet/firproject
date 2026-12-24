@@ -104,6 +104,9 @@
       <p class="sidebar-notice">Local preview only.<br>Not production-ready.</p>
     </aside>
     <main class="main" id="workspace-main" tabindex="-1">
+      {{if .WriteRecovery}}<section class="recovery-notice" role="alert">
+        <strong>Project writes are paused.</strong> A change may have been published. Stop the preview, check the server output, inspect the affected item, and preserve any staged data before restarting.
+      </section>{{end}}
       {{if .Backup}}<section class="backup-notice" aria-label="Git backup status" role="status">
         {{if .Backup.Failed}}<strong>Git backup needs attention.</strong> Project changes remain saved locally.
         {{if .Backup.RecoveryRequired}}A previous backup needs review. Ask the operator to stop all servers using the backup repository and follow the Git backup recovery instructions. Preserve recovery data, the working snapshot, and the Git index; do not reset or delete them before inspection.
@@ -119,7 +122,7 @@
       {{else if eq .View "board"}}
       <div class="breadcrumbs"><a href="/">{{.Project.Title}}</a><span>/</span><span>Board</span></div>
       <div class="content board-content">
-        <div class="board-heading"><div><p class="eyebrow">PROJECT VIEW</p><h1>Task board</h1><p class="muted">{{if .CanEdit}}Drag tasks or use their status control to change the board.{{else}}Your viewer role provides read-only access.{{end}}</p></div></div>
+        <div class="board-heading"><div><p class="eyebrow">PROJECT VIEW</p><h1>Task board</h1><p class="muted">{{if .CanEdit}}Drag tasks or use their status control to change the board.{{else if .WriteRecovery}}Changes are paused until the project has been inspected.{{else}}Your viewer role provides read-only access.{{end}}</p></div></div>
         {{if .Board}}<div class="board" role="region" aria-label="Tasks by status" tabindex="0">
           {{range .Board}}<section class="board-column" data-status="{{.StatusValue}}"><h2>{{.Status}} <span>{{len .Tasks}}</span></h2>
             {{range .Tasks}}<article class="board-card"{{if $.CanEdit}} draggable="true"{{end}} data-task-id="{{.ID}}">

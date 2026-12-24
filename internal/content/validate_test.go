@@ -1,11 +1,64 @@
 package content
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
+
+type testDocumentReader struct {
+	io.Reader
+	closeErr error
+	closed   bool
+}
+
+func (r *testDocumentReader) Close() error {
+	r.closed = true
+	return r.closeErr
+}
+
+func TestReadDocumentReportsReadAndCloseErrors(t *testing.T) {
+	readErr := errors.New("read failed")
+	closeErr := errors.New("close failed")
+	for _, tc := range []struct {
+		name      string
+		reader    io.Reader
+		closeErr  error
+		want      []error
+		oversized bool
+	}{
+		{"success", strings.NewReader("content"), nil, nil, false},
+		{"close failure", strings.NewReader("content"), closeErr, []error{closeErr}, false},
+		{"read and close failure", iotest.ErrReader(readErr), closeErr, []error{readErr, closeErr}, false},
+		{"oversized and close failure", strings.NewReader(strings.Repeat("x", maxDocumentSize+1)), closeErr, []error{closeErr}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := &testDocumentReader{Reader: tc.reader, closeErr: tc.closeErr}
+			data, err := readAndCloseDocument(reader)
+			if !reader.closed {
+				t.Fatal("document was not closed")
+			}
+			for _, want := range tc.want {
+				if !errors.Is(err, want) {
+					t.Errorf("error %v does not include %v", err, want)
+				}
+			}
+			if tc.oversized && (err == nil || !strings.Contains(err.Error(), "document exceeds")) {
+				t.Fatalf("document size error was not reported: %v", err)
+			}
+			if len(tc.want) == 0 && !tc.oversized && (err != nil || string(data) != "content") {
+				t.Fatalf("document = %q, %v", data, err)
+			}
+			if err != nil && data != nil {
+				t.Fatal("failed read returned document data")
+			}
+		})
+	}
+}
 
 func writeObject(t *testing.T, dir, file, kind, id string) {
 	t.Helper()
